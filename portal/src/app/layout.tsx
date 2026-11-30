@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from 'next'
 import { Inter } from 'next/font/google'
 import Script from 'next/script'
+import { consentBootstrapScript } from '@/lib/consent'
+import CookieConsent from '@/components/CookieConsent'
 import './globals.css'
 // 全站引入落地页主题（.ms-landing / .bg-app / .glass-panel / [data-theme] 变量）。
 // 登录/注册/dashboard 等页用到这些类但自身不引入 LandingPage.jsx，必须在此全局加载，
@@ -226,13 +228,15 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         />
         {/* Google 跟踪代码管理器。afterInteractive：页面可交互后再加载，
             不阻塞首屏渲染（营销页是静态预渲染的，分析脚本不该拖慢它）。
-            dataLayer 必须在 gtm.js 之前就存在，所以用 beforeInteractive 的
-            内联脚本先声明；GTM 自身再异步加载。 */}
+            gtm.js 之前必须同步跑完 Consent Mode 默认值 —— 欧盟/EEA/英国/瑞士
+            默认拒绝分析存储，访客在横幅上同意后才放行（见 lib/consent.ts）。 */}
         {GTM_ID && (
           <>
-            <Script id="gtm-datalayer" strategy="beforeInteractive">
-              {`window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag('js',new Date());`}
-            </Script>
+            {/* 原生内联 script（与本文件的主题/iOS 脚本一致）：解析时同步执行，
+                保证 Consent Mode 默认值一定早于 gtm.js。next/script 的
+                beforeInteractive 会把代码塞进 __next_s 队列，由运行时择机执行，
+                时序不如直接内联确定。 */}
+            <script dangerouslySetInnerHTML={{ __html: consentBootstrapScript() }} />
             <Script
               id="gtm-loader"
               strategy="afterInteractive"
@@ -252,6 +256,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           </noscript>
         )}
         {children}
+        {GTM_ID && <CookieConsent />}
       </body>
     </html>
   )
