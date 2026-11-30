@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next'
 import { Inter } from 'next/font/google'
+import Script from 'next/script'
 import './globals.css'
 // 全站引入落地页主题（.ms-landing / .bg-app / .glass-panel / [data-theme] 变量）。
 // 登录/注册/dashboard 等页用到这些类但自身不引入 LandingPage.jsx，必须在此全局加载，
@@ -10,6 +11,10 @@ import { availablePlatforms, platformList, sameAs, BRAND, PROFILES, PRICING, DEV
 const inter = Inter({ subsets: ['latin'] })
 
 const SITE_URL = 'https://www.mirrorspeed.com'
+
+// Google 跟踪代码管理器容器 ID。走环境变量：出问题或要临时停用分析时，
+// 在 Vercel 删掉这个变量重新部署即可，不必改代码。
+const GTM_ID = process.env.NEXT_PUBLIC_GTM_ID ?? 'GTM-PF4CN6WG'
 
 /* ────────────────────────────────────────────────────────────────────
  * SEO — best-practice, growth-optimized metadata.
@@ -219,8 +224,33 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             __html: `(function(){try{var u=navigator.userAgent||'';if(/iP(hone|ad|od)/.test(u)||(navigator.maxTouchPoints>1&&/Mac/.test(navigator.platform))){document.documentElement.classList.add('ios');}}catch(e){}})();`,
           }}
         />
+        {/* Google 跟踪代码管理器。afterInteractive：页面可交互后再加载，
+            不阻塞首屏渲染（营销页是静态预渲染的，分析脚本不该拖慢它）。
+            dataLayer 必须在 gtm.js 之前就存在，所以用 beforeInteractive 的
+            内联脚本先声明；GTM 自身再异步加载。 */}
+        {GTM_ID && (
+          <>
+            <Script id="gtm-datalayer" strategy="beforeInteractive">
+              {`window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag('js',new Date());`}
+            </Script>
+            <Script
+              id="gtm-loader"
+              strategy="afterInteractive"
+              src={`https://www.googletagmanager.com/gtm.js?id=${GTM_ID}`}
+            />
+          </>
+        )}
       </head>
       <body className={`${inter.className} antialiased`}>
+        {/* 禁用 JS 的访客也能被统计到。GTM 标准安装的一部分。 */}
+        {GTM_ID && (
+          <noscript>
+            <iframe
+              src={`https://www.googletagmanager.com/ns.html?id=${GTM_ID}`}
+              height="0" width="0" style={{ display: 'none', visibility: 'hidden' }}
+            />
+          </noscript>
+        )}
         {children}
       </body>
     </html>
