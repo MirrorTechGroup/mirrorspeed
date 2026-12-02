@@ -205,15 +205,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   label: tr('使用帮助', 'Help'),
                   onTap: () => context.push('/help'),   // 应用内 FAQ
                 ),
-                // 广告隐私选项：Google 要求对 EEA/英国用户提供常驻入口，
-                // 让用户随时改变广告同意选择。非 EEA 用户 UMP 回报
-                // privacyOptionsRequired=false，此行不显示。
-                if (AdService.instance.privacyOptionsRequired)
-                  _ActionRow(
-                    icon:  Icons.privacy_tip_outlined,
-                    label: tr('广告隐私选项', 'Ad privacy options'),
-                    onTap: () => AdService.instance.showPrivacyOptions(),
-                  ),
               ]),
 
               const SizedBox(height: 16),

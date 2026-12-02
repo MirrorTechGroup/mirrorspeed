@@ -37,77 +37,6 @@ class AdService {
     }
   }
 
-  // ── UMP 用户同意（EEA/UK 硬要求）───────────────────────────────
-  //
-  // Google 政策：对 EEA/英国用户，必须先通过认证 CMP 取得同意才能投放广告。
-  // 没接 UMP 的后果不是「广告少」，而是**该地区完全 no fill** —— 请求正常返回、
-  // 一条广告都拿不到（2026-12 欧洲测试用户看不到广告即此原因；同期测试广告位
-  // 正常播放，证明客户端接入本身没问题）。
-  //
-  // 顺序必须是 UMP → ATT → MobileAds.initialize：
-  //   • UMP 表单里包含 Google 要求的 IDFA 说明页，要排在系统 ATT 弹窗之前；
-  //   • 同意状态必须在初始化/请求广告之前就位，否则本次启动拿不到个性化需求。
-  //
-  // 非 EEA 用户：requestConsentInfoUpdate 返回 notRequired，表单不弹，
-  // canRequestAds() 为 true，流程等于无感知通过。
-  //
-  // 还需在 AdMob 后台「隐私和消息」里**发布** GDPR 消息与 IDFA 消息，
-  // 否则客户端调了也没有表单可显示（表现为 isConsentFormAvailable=false）。
-  String? _consentStatus;
-  bool _privacyOptionsRequired = false;
-  /// 后台是否真有同意表单可弹。false 表示「无从取得同意」，此时按无要求处理
-  /// （fail-open），不要据此关掉广告请求。
-  bool _consentFormAvailable = false;
-
-  /// EEA 用户是否必须能在 App 内重新打开广告隐私选项（Google 要求提供常驻入口）。
-  bool get privacyOptionsRequired => _privacyOptionsRequired;
-
-  Future<void> _gatherConsent() async {
-    if (!_platformOk) return;
-    try {
-      final params = ConsentRequestParameters();
-      final updated = Completer<void>();
-      ConsentInformation.instance.requestConsentInfoUpdate(
-        params,
-        () { if (!updated.isCompleted) updated.complete(); },
-        (err) {
-          debugPrint('[AD] UMP 信息更新失败: ${err.message}');
-          if (!updated.isCompleted) updated.complete();
-        },
-      );
-      // 卡住不能拖死启动：超时就按「拿不到同意」继续，广告本次不投但 App 正常用。
-      await updated.future.timeout(const Duration(seconds: 8),
-          onTimeout: () => debugPrint('[AD] UMP 信息更新超时'));
-
-      // 需要同意且有表单时弹出；notRequired（非 EEA）这里直接返回，不打扰用户。
-      await ConsentForm.loadAndShowConsentFormIfRequired((err) {
-        if (err != null) debugPrint('[AD] UMP 表单: ${err.message}');
-      }).timeout(const Duration(seconds: 20),
-          onTimeout: () => debugPrint('[AD] UMP 表单超时'));
-
-      _consentFormAvailable =
-          await ConsentInformation.instance.isConsentFormAvailable();
-      _consentStatus = (await ConsentInformation.instance.getConsentStatus()).name;
-      _privacyOptionsRequired =
-          (await ConsentInformation.instance.getPrivacyOptionsRequirementStatus())
-              == PrivacyOptionsRequirementStatus.required;
-    } catch (e) {
-      debugPrint('[AD] UMP 流程异常(忽略，按不可投放处理): $e');
-    }
-  }
-
-  /// 重新打开广告隐私选项表单（EEA 必须提供的入口；非 EEA 调用无副作用）。
-  Future<void> showPrivacyOptions() async {
-    if (!_platformOk) return;
-    try {
-      await ConsentForm.showPrivacyOptionsForm((err) {
-        if (err != null) debugPrint('[AD] 隐私选项表单: ${err.message}');
-      });
-    } catch (e) {
-      debugPrint('[AD] 隐私选项表单异常: $e');
-    }
-  }
-
   /// 运行时启用/关闭所有广告（付费会员关闭，#3）。关闭时立即丢弃已加载的广告，
   /// 防止冷启动以"非会员"加载后、会员身份确认前残留的开屏/激励被展示。
   void setEnabled(bool enabled) {
@@ -128,35 +57,14 @@ class AdService {
   Future<void> initialize({bool enabled = true}) async {
     _enabled = enabled;
     if (!_platformOk || !enabled || _initialized) return;
-    // 顺序固定：UMP 同意 → ATT 授权 → MobileAds 初始化 → 请求广告。
-    await _gatherConsent();
     await _requestTrackingAuthorizationIOS();
     try {
       await MobileAds.instance.initialize();
       _initialized = true;
-      // 只有「用户确实看到表单并拒绝了」才停止请求广告。
-      //
-      // 【切勿简化成 if (!canRequestAds()) return】——那会把「拿不到同意」与
-      // 「用户明确拒绝」当成一回事：若 AdMob 后台没发布 GDPR 消息，EEA 真实 IP 下
-      // 状态恒为 required 而表单不可用（isConsentFormAvailable=false），用户永远
-      // 没机会同意 → 我们一条广告都不请求，比不接 UMP 还差（原本至少可能拿到
-      // 非个性化广告）。所以必须 fail-open：没表单 = 当作无同意要求，照常请求。
-      if (_consentFormAvailable && !await _canRequestAds()) {
-        _noteAd('广告请求', '用户在同意表单中拒绝（UMP），本次不请求');
-        return;
-      }
       loadAppOpen();
       loadRewarded();
     } catch (e) {
       debugPrint('[Ad] init failed: $e');
-    }
-  }
-
-  Future<bool> _canRequestAds() async {
-    try {
-      return await ConsentInformation.instance.canRequestAds();
-    } catch (_) {
-      return true;   // 查不到就按可投放处理，不要因为诊断逻辑把广告全关掉
     }
   }
 
@@ -248,10 +156,9 @@ class AdService {
   /// 【错误码分平台，别混用】安卓：0 internal / 1 invalid request / 2 network / 3 no fill。
   /// iOS 编号不同，**code 1 就是 No Fill**（曾因按安卓编号误判成「广告位 ID 不对」）。
   ///   网络类（安卓 0/2）         → 到不了 AdMob（国内直连被墙、代理没生效）
-  ///   no fill（安卓 3 / iOS 1）  → 请求正常但没广告可投。三种常见成因：
-  ///       ① EEA/UK 用户未取得 UMP 同意 → 该地区完全不投（见上面 _gatherConsent）
-  ///       ② 应用尚未上架 / AdMob 未关联已上架应用 → iOS 新应用初期尤其明显
-  ///       ③ 广告位刚建，还没生效
+  ///   no fill（安卓 3 / iOS 1）  → 请求正常但没广告可投。iOS 上最常见的是
+  ///       「应用尚未上架 / AdMob 未关联已上架应用」——同一份代码、同一欧洲真实 IP 下
+  ///       安卓有广告而 iOS 零填充，即此原因；叠加 iOS 默认无 IDFA 会更严重。
   ///   想区分「客户端接入问题」还是「账号侧没库存」：打 AD_TEST=true 的包，
   ///   测试广告位 100% 有填充，能播就说明接入没问题。
   ///   "No ad config"               → AdMob 后台该应用/广告位尚未就绪（多因未关联已上架应用）
@@ -269,9 +176,7 @@ class AdService {
     final parts = <String>[
       '池=${_rewardedPool.length}/$_kRewardedPoolTarget 加载中=$_rewardedInFlight 开屏=${_appOpenAd != null ? '有' : '无'}'
           '${kAdTestMode ? '（测试广告位）' : ''}',
-      'ATT=${_attStatus ?? '未知'}  同意=${_consentStatus ?? '未知'}'
-          ' 表单=${_consentFormAvailable ? '有' : '无'}'
-          '${_privacyOptionsRequired ? '（需隐私选项入口）' : ''}',
+      'ATT=${_attStatus ?? '未知'}',
       lastAdReport ?? '尚无加载记录',
     ];
     return parts.join('\n');
