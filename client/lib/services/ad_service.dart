@@ -55,6 +55,9 @@ class AdService {
   // 否则客户端调了也没有表单可显示（表现为 isConsentFormAvailable=false）。
   String? _consentStatus;
   bool _privacyOptionsRequired = false;
+  /// 后台是否真有同意表单可弹。false 表示「无从取得同意」，此时按无要求处理
+  /// （fail-open），不要据此关掉广告请求。
+  bool _consentFormAvailable = false;
 
   /// EEA 用户是否必须能在 App 内重新打开广告隐私选项（Google 要求提供常驻入口）。
   bool get privacyOptionsRequired => _privacyOptionsRequired;
@@ -82,6 +85,8 @@ class AdService {
       }).timeout(const Duration(seconds: 20),
           onTimeout: () => debugPrint('[AD] UMP 表单超时'));
 
+      _consentFormAvailable =
+          await ConsentInformation.instance.isConsentFormAvailable();
       _consentStatus = (await ConsentInformation.instance.getConsentStatus()).name;
       _privacyOptionsRequired =
           (await ConsentInformation.instance.getPrivacyOptionsRequirementStatus())
@@ -129,10 +134,15 @@ class AdService {
     try {
       await MobileAds.instance.initialize();
       _initialized = true;
-      // 同意未取得（EEA 拒绝或表单不可用）时不请求广告：请求了也是 no fill，
-      // 还会在 AdMob 后台累计无效请求。用户下次启动或走隐私选项同意后自然恢复。
-      if (!await _canRequestAds()) {
-        _noteAd('广告请求', '用户未同意个性化/非个性化广告（UMP），本次不请求');
+      // 只有「用户确实看到表单并拒绝了」才停止请求广告。
+      //
+      // 【切勿简化成 if (!canRequestAds()) return】——那会把「拿不到同意」与
+      // 「用户明确拒绝」当成一回事：若 AdMob 后台没发布 GDPR 消息，EEA 真实 IP 下
+      // 状态恒为 required 而表单不可用（isConsentFormAvailable=false），用户永远
+      // 没机会同意 → 我们一条广告都不请求，比不接 UMP 还差（原本至少可能拿到
+      // 非个性化广告）。所以必须 fail-open：没表单 = 当作无同意要求，照常请求。
+      if (_consentFormAvailable && !await _canRequestAds()) {
+        _noteAd('广告请求', '用户在同意表单中拒绝（UMP），本次不请求');
         return;
       }
       loadAppOpen();
@@ -260,6 +270,7 @@ class AdService {
       '池=${_rewardedPool.length}/$_kRewardedPoolTarget 加载中=$_rewardedInFlight 开屏=${_appOpenAd != null ? '有' : '无'}'
           '${kAdTestMode ? '（测试广告位）' : ''}',
       'ATT=${_attStatus ?? '未知'}  同意=${_consentStatus ?? '未知'}'
+          ' 表单=${_consentFormAvailable ? '有' : '无'}'
           '${_privacyOptionsRequired ? '（需隐私选项入口）' : ''}',
       lastAdReport ?? '尚无加载记录',
     ];
