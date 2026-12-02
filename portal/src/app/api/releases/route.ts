@@ -26,7 +26,7 @@ export async function GET(req: Request) {
     const url    = new URL(req.url)
     const limit  = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 20), 1), 50)
     const token  = cleanEnvToken(process.env.GITHUB_TOKEN)
-    const repo   = cleanEnvToken(process.env.GITHUB_REPO) || 'lonzo-huang/mirrorspeed'
+    const repo   = cleanEnvToken(process.env.GITHUB_REPO) || 'ukmirrortek/mirrorspeed'
 
     const reqHeaders: Record<string, string> = {
       Accept: 'application/vnd.github+json',

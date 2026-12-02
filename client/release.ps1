@@ -34,7 +34,7 @@ $ErrorActionPreference = 'Stop'
 $SUPABASE_URL  = 'https://yqckjzfwibklwokialac.supabase.co'
 $SUPABASE_ANON = $env:MS_SUPABASE_ANON
 $API_BASE      = 'https://www.mirrorspeed.com'
-$GITHUB_REPO   = 'lonzo-huang/mirrorspeed'
+$GITHUB_REPO   = 'ukmirrortek/mirrorspeed'
 $TAG           = "v$Version"
 
 $DEFINES = @(

@@ -21,10 +21,10 @@
 - 「国内高速下载」链接由 Supabase `app_config` 的 `cn_apk_url` / `cn_win_url` 决定。
 
 **入口 B — 直接从 GitHub 下载**
-- Releases 页：<https://github.com/lonzo-huang/mirrorspeed/releases/latest>
+- Releases 页：<https://github.com/ukmirrortek/mirrorspeed/releases/latest>
 - Android 直链（始终指向最新 tag 的 arm64 APK）：
   ```
-  https://github.com/lonzo-huang/mirrorspeed/releases/download/v<版本>/MirrorSpeed-<版本>-android.apk
+  https://github.com/ukmirrortek/mirrorspeed/releases/download/v<版本>/MirrorSpeed-<版本>-android.apk
   ```
 - Windows：同目录的 `MirrorSpeed-<版本>-windows.zip`，解压后以管理员运行 `mirrorspeed_vpn.exe`。
 
@@ -223,11 +223,11 @@ App 连接时自动选择最优方式：
 #### 步骤 1 · 克隆仓库
 ```bash
 # 仓库为私有，需用 GitHub Personal Access Token（PAT，勾选 repo 读权限）
-git clone https://<你的GitHub用户名>:<PAT>@github.com/lonzo-huang/mirrorspeed.git
+git clone https://<你的GitHub用户名>:<PAT>@github.com/ukmirrortek/mirrorspeed.git
 cd mirrorspeed
 
 # 或：已装并登录 gh CLI
-gh repo clone lonzo-huang/mirrorspeed && cd mirrorspeed
+gh repo clone ukmirrortek/mirrorspeed && cd mirrorspeed
 ```
 > 只需要服务器相关目录，也可只拷 `vpn/` 与 `scripts/` 两个目录到服务器。
 

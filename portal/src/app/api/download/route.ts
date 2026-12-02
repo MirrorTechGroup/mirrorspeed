@@ -22,7 +22,7 @@ export async function GET(req: NextRequest) {
   }
 
   const token = cleanToken(process.env.GITHUB_TOKEN)
-  const repo  = cleanToken(process.env.GITHUB_REPO) || 'lonzo-huang/mirrorspeed'
+  const repo  = cleanToken(process.env.GITHUB_REPO) || 'ukmirrortek/mirrorspeed'
 
   if (!token) {
     return NextResponse.json({ error: 'Server not configured for private downloads' }, { status: 500 })
