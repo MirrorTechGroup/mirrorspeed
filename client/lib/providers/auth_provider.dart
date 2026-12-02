@@ -119,16 +119,22 @@ class AuthProvider extends ChangeNotifier {
 
   // 拉取公开节点列表 + 最新版本 + 全局通告（#1 #2）。失败均静默。
   Future<void> _loadAppMeta() async {
+    // Apple 平台连「请求版本接口」这一步都跳过，不只是不显示提示：
+    // Guideline 2.4.5(vii) 禁止 App 自带任何独立于商店的更新机制，自建的版本
+    // 检查 API 也算 —— 结果虽然不展示，但请求本身抓包可见，按字面即属违规。
     final results = await Future.wait([
       ApiService.instance.fetchPublicServers(),
-      ApiService.instance.fetchLatestVersion(),
+      if (!_kNoInAppUpdate) ApiService.instance.fetchLatestVersion(),
       ApiService.instance.fetchAnnouncement(),
     ]);
     _publicServers = results[0] as List<ServerConfig>;
-    final ver      = results[1] as Map<String, String?>?;
-    _latestVersion = ver?['version'];
-    _minVersion    = ver?['min_version'];
-    _announcement  = results[2] as Map<String, dynamic>?;
+    if (!_kNoInAppUpdate) {
+      final ver    = results[1] as Map<String, String?>?;
+      _latestVersion = ver?['version'];
+      _minVersion    = ver?['min_version'];
+    }
+    // 跳过版本请求时 announcement 的下标前移一位。
+    _announcement = results[_kNoInAppUpdate ? 1 : 2] as Map<String, dynamic>?;
     notifyListeners();
   }
 
