@@ -19,6 +19,7 @@
 		71D5AFC46EB5E6C163FA3DB6 /* SingboxPlatform.swift in Sources */ = {isa = PBXBuildFile; fileRef = EADA3115753CEDDC412219DA /* SingboxPlatform.swift */; };
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
 		7DA85EF4DD714F4BCBCF06FC /* SingboxTunnel.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 79E7A98E6574A305A599F14B /* SingboxTunnel.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		7F3276A1BEE5E68BD239866A /* WebAuthChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 385DEC13CCD780784B9DE345 /* WebAuthChannel.swift */; };
 		80377976418E0969C9441BEC /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C8A61256409ACB18F40C5914 /* UIKit.framework */; };
 		81B3AED27E9CBCF652CAF9BC /* geosite-cn.srs in Resources */ = {isa = PBXBuildFile; fileRef = 2C3489965159188B9184A758 /* geosite-cn.srs */; };
 		876223ED38114D9B280AF0A6 /* NetworkExtension.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 61F573EA569E30CDC40949F0 /* NetworkExtension.framework */; };
@@ -88,6 +89,7 @@
 		32B6A2EB6ED0A26CAB8A1994 /* SingboxTunnel-iOS.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = "SingboxTunnel-iOS.entitlements"; sourceTree = "<group>"; };
 		331C807B294A618700263BE5 /* RunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests.swift; sourceTree = "<group>"; };
 		331C8081294A63A400263BE5 /* RunnerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		385DEC13CCD780784B9DE345 /* WebAuthChannel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WebAuthChannel.swift; sourceTree = "<group>"; };
 		3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = AppFrameworkInfo.plist; path = Flutter/AppFrameworkInfo.plist; sourceTree = "<group>"; };
 		455D578E6EBF9669DB7631C0 /* TunnelExtension.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = TunnelExtension.xcconfig; path = Flutter/TunnelExtension.xcconfig; sourceTree = SOURCE_ROOT; };
 		61F573EA569E30CDC40949F0 /* NetworkExtension.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = NetworkExtension.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/NetworkExtension.framework; sourceTree = DEVELOPER_DIR; };
@@ -255,6 +257,7 @@
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 				AB50446FB7AF32038A0EAB24 /* InfoPlist.strings */,
+				385DEC13CCD780784B9DE345 /* WebAuthChannel.swift */,
 			);
 			path = Runner;
 			sourceTree = "<group>";
@@ -552,6 +555,7 @@
 			files = (
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
+				7F3276A1BEE5E68BD239866A /* WebAuthChannel.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

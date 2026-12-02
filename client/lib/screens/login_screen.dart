@@ -108,7 +108,9 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _googleLogin() async {
     setState(() { _loading = true; _error = null; });
     try {
-      await context.read<AuthProvider>().signInWithGoogle();
+      final ok = await context.read<AuthProvider>().signInWithGoogle();
+      // Apple：ASWebAuthenticationSession 在 App 内同步完成，false=用户取消（静默）。
+      if (!ok) return;
       if (!kIsWeb && Platform.isWindows) {
         setState(() { _error = null; _loading = false; });
         if (mounted) {

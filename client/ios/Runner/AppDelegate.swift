@@ -12,5 +12,9 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    // Google 登录用 ASWebAuthenticationSession（Guideline 4：不得跳外部浏览器）
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "WebAuthChannel") {
+      WebAuthChannel.register(messenger: registrar.messenger())
+    }
   }
 }

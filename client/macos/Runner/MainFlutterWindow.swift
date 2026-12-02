@@ -23,6 +23,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 
+    // Google 登录用 ASWebAuthenticationSession（Guideline 4：不得跳外部浏览器）
+    WebAuthChannel.register(messenger: flutterViewController.engine.binaryMessenger)
+
     // 菜单栏（托盘）：节点列表与状态由 Dart 侧 lib/services/mac_tray.dart 推送。
     let trayChannel = FlutterMethodChannel(name: "mirrorspeed/tray",
                                            binaryMessenger: flutterViewController.engine.binaryMessenger)

@@ -249,6 +249,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
               ),
 
+              const SizedBox(height: 10),
+
+              // ── 删除账号 ────────────────────────────────────
+              // App Store 审核指南 5.1.1(v)：支持注册就必须在 App 内提供删除账号。
+              // 只给网页链接会被拒；入口做得克制（纯文字、最弱视觉权重）但必须可达。
+              SizedBox(
+                width: double.infinity,
+                child: TextButton(
+                  onPressed: () => _confirmDeleteAccount(context),
+                  style: TextButton.styleFrom(
+                    foregroundColor: msNow.textSecondary,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  child: Text(tr('删除账号', 'Delete account'),
+                    style: const TextStyle(fontSize: 14, decoration: TextDecoration.underline)),
+                ),
+              ),
+
               const SizedBox(height: 24),
 
               Text('MirrorSpeed VPN  v$kAppVersion',
@@ -286,6 +304,107 @@ class _ProfileScreenState extends State<ProfileScreen> {
     try { await context.read<VpnProvider>().disconnect(); } catch (_) {}
     await Future.delayed(const Duration(milliseconds: 500));  // 等原生隧道拆除
     await SystemNavigator.pop();
+  }
+
+  // ── 删除账号（App Store 审核指南 5.1.1(v)）───────────────────
+  //
+  // 要求「App 内可删」，且必须是真删除、不可逆。流程：
+  //   二次确认（需手动输入 DELETE，防误触）→ 调 DELETE /api/account
+  //   → 服务端摘节点凭证 + 取消订阅 + 删 auth 用户（级联清库）
+  //   → 本地断开隧道 + 登出。
+  // 订阅取消失败时服务端返回 502 且**不删账号**，这里把 message 原样提示用户。
+  Future<void> _confirmDeleteAccount(BuildContext context) async {
+    final ctrl = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          backgroundColor: msNow.card,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Text(tr('删除账号', 'Delete account')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                tr('此操作不可撤销。你的账号、订阅记录、已注册设备与节点凭证将被永久删除，'
+                   '且无法恢复。',
+                   'This cannot be undone. Your account, subscription records, registered '
+                   'devices and VPN credentials will be permanently deleted and cannot be '
+                   'recovered.'),
+                style: TextStyle(color: msNow.textSecondary, fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                tr('若你通过 App Store 订阅，自动续订需另在「设置 → Apple 账户 → 订阅」中取消。',
+                   'If you subscribed via the App Store, cancel the auto-renewal separately '
+                   'in Settings → Apple Account → Subscriptions.'),
+                style: TextStyle(color: msNow.textMuted, fontSize: 12),
+              ),
+              const SizedBox(height: 16),
+              Text(tr('请输入 DELETE 以确认：', 'Type DELETE to confirm:'),
+                style: TextStyle(color: msNow.textSecondary, fontSize: 13)),
+              const SizedBox(height: 6),
+              TextField(
+                controller: ctrl,
+                autocorrect: false,
+                textCapitalization: TextCapitalization.characters,
+                decoration: const InputDecoration(hintText: 'DELETE', isDense: true),
+                onChanged: (_) => setLocal(() {}),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(tr('取消', 'Cancel'), style: TextStyle(color: msNow.textMuted)),
+            ),
+            TextButton(
+              onPressed: ctrl.text.trim().toUpperCase() == 'DELETE'
+                  ? () => Navigator.pop(ctx, true)
+                  : null,
+              child: Text(tr('永久删除', 'Delete permanently'),
+                style: const TextStyle(color: kDanger)),
+            ),
+          ],
+        ),
+      ),
+    ) ?? false;
+    if (!confirmed || !context.mounted) return;
+
+    // await 之后 context 可能已失效（删除成功会触发登出→路由跳转），
+    // 所以先把需要的对象取出来，后面不再经 context 读 provider。
+    final vpn       = context.read<VpnProvider>();
+    final auth      = context.read<AuthProvider>();
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(child: CircularProgressIndicator()),
+    );
+
+    try {
+      final res = await ApiService.instance.deleteAccount();
+      try { await vpn.disconnect(); } catch (_) {}
+      await auth.signOut();
+      navigator.pop();                             // 关掉进度圈
+      final appleNotice = res['apple_subscription_notice'] == true;
+      messenger.showSnackBar(SnackBar(
+        content: Text(appleNotice
+            ? tr('账号已删除。请记得在「设置 → Apple 账户 → 订阅」中取消自动续订。',
+                 'Account deleted. Remember to cancel auto-renewal in Settings → Apple Account → Subscriptions.')
+            : tr('账号已删除。', 'Account deleted.')),
+        duration: const Duration(seconds: 8),
+      ));
+    } catch (e) {
+      navigator.pop();
+      messenger.showSnackBar(SnackBar(
+        content: Text(e.toString().replaceFirst('Exception: ', '')),
+        duration: const Duration(seconds: 8),
+      ));
+    }
   }
 
   Future<bool> _confirmLogout(BuildContext context) async {

@@ -257,6 +257,23 @@ class ApiService {
     }
   }
 
+  // ── 删除账号（Apple Guideline 5.1.1(v)：支持注册就必须支持 App 内删除）──
+  /// 永久删除当前账号。成功返回服务端响应，失败抛异常（调用方展示 message）。
+  ///
+  /// 服务端会先摘掉各节点上的 peer / sing-box 凭证，再删 auth 用户（级联清库）。
+  /// 若存在无法自动取消的订阅会返回 502，此时账号**不会**被删除。
+  Future<Map<String, dynamic>> deleteAccount() async {
+    final res = await _send((base) => http.delete(
+          Uri.parse('$base/api/account'), headers: _headers));
+    final body = res.body.isEmpty
+        ? <String, dynamic>{}
+        : jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200) {
+      throw Exception(body['message'] ?? body['error'] ?? 'HTTP ${res.statusCode}');
+    }
+    return body;
+  }
+
   // ── 最新版本（用于更新提示）#2 ────────────────────────────────────
   // 返回 {version, url}；失败返回 null。
   Future<Map<String, String?>?> fetchLatestVersion() async {

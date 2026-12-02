@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -8,6 +9,7 @@ import '../services/api_service.dart';
 import '../services/ad_service.dart';
 import '../models/server_config.dart';
 import '../env.dart';
+import '../services/web_auth.dart';
 import '../version.dart';
 import '../brand.dart';
 
@@ -43,11 +45,21 @@ class AuthProvider extends ChangeNotifier {
   // ── 版本/通告（#2）────────────────────────────────────────────
   String?               get latestVersion => _latestVersion;
   Map<String, dynamic>? get announcement  => _announcement;
+  /// Apple 平台(iOS/macOS)一律不做 App 内更新提示。
+  ///
+  /// Mac App Store 审核指南 2.4.5(vii) 明确禁止 App 自带更新检查/自行分发更新
+  /// （2026-12-02 macOS 3.0.2 因此被拒）；iOS 同理——我们的更新横幅跳的是
+  /// mirrorspeed.com/download，属于引导站外下载。更新一律交给 App Store。
+  /// 安卓(自有渠道分发)与 Windows 仍保留提示。
+  static final bool _kNoInAppUpdate = Platform.isIOS || Platform.isMacOS;
+
   /// 线上版本是否比当前 App 新（简单 semver 比较）。
   bool get updateAvailable =>
+      !_kNoInAppUpdate &&
       _latestVersion != null && _isNewer(_latestVersion!, kAppVersion);
   /// 强制更新：当前版本低于线上下发的最低支持版本（min_supported_version）。
   bool get forceUpdate =>
+      !_kNoInAppUpdate &&
       _minVersion != null && _isNewer(_minVersion!, kAppVersion);
   String get downloadUrl => 'https://www.mirrorspeed.com/download';
 
@@ -352,14 +364,43 @@ class AuthProvider extends ChangeNotifier {
   }
 
   // ── OAuth 登录 ───────────────────────────────────────────────
-  Future<void> signInWithGoogle() async {
+  /// Google 登录。
+  ///
+  /// Apple(iOS/macOS)：用系统的 ASWebAuthenticationSession 在 App 内完成
+  /// —— App Store 审核指南 Guideline 4 禁止把用户送到默认浏览器登录
+  /// （2026-12-02 macOS 3.0.2 因此被拒）。自己拿 authorize URL、自己接回调、
+  /// 再把回调 URL 交给 Supabase 换 session（PKCE，code_verifier 由
+  /// getOAuthSignInUrl 时存下，见 main.dart 的 authFlowType）。
+  ///
+  /// 安卓/Windows：保持原有 signInWithOAuth（系统浏览器 + mirrorspeed:// deep
+  /// link 回传，由 main.dart 的 app_links 监听完成），行为不变。
+  ///
+  /// 返回 true=已登录；false=用户取消。
+  Future<bool> signInWithGoogle() async {
     try {
-      await _supabase.auth.signInWithOAuth(
-        OAuthProvider.google,
+      if (!WebAuth.supported) {
+        await _supabase.auth.signInWithOAuth(
+          OAuthProvider.google,
+          redirectTo: kAuthCallbackUrl,
+        );
+        return true;   // 结果经 deep link 异步回来，这里只代表「已拉起」
+      }
+
+      final res = await _supabase.auth.getOAuthSignInUrl(
+        provider:   OAuthProvider.google,
         redirectTo: kAuthCallbackUrl,
       );
+      final callback = await WebAuth.authenticate(
+        url:            res.url,
+        callbackScheme: kAuthCallbackScheme,
+      );
+      if (callback == null) return false;             // 用户取消
+      await _supabase.auth.getSessionFromUrl(Uri.parse(callback));
+      return true;
     } on AuthException catch (e) {
       throw Exception('Google 登录失败：${e.message}');
+    } on PlatformException catch (e) {
+      throw Exception('Google 登录失败：${e.message ?? e.code}');
     }
   }
 

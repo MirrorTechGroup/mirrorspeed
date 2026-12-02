@@ -35,6 +35,7 @@
 		5A070F0934CF306F086D42F6 /* SingboxTunnel.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 2AE4C2F373BD99DC683DFE51 /* SingboxTunnel.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		785B25AD14A39728A002FB39 /* airlane-cn.srs in Resources */ = {isa = PBXBuildFile; fileRef = 469EA316F290AFBFEC851821 /* airlane-cn.srs */; };
 		7864BE6B3AFEEB46388A15F5 /* Pods_RunnerTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2A19337C8EBE3E6D2EA92FCA /* Pods_RunnerTests.framework */; };
+		7CA8B66DA20A4DD56517880B /* WebAuthChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C46523DCB87D809BECD7E086 /* WebAuthChannel.swift */; };
 		9B7F261D1CDE73E21FAAF7EF /* SingboxPlatform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85C30CB25510281273546AAF /* SingboxPlatform.swift */; };
 		9E55832D1C7F6500A6C001A4 /* geoip-cn.srs in Resources */ = {isa = PBXBuildFile; fileRef = EC4E707B4447F8B8EEF3D788 /* geoip-cn.srs */; };
 		A69EE5D93991683C150ED1D4 /* NetworkExtension.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 19C6CF94D3546D7B21D586B4 /* NetworkExtension.framework */; };
@@ -133,6 +134,7 @@
 		B563CE3B5C17792CEB0AD439 /* libresolv.tbd */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libresolv.tbd; path = usr/lib/libresolv.tbd; sourceTree = SDKROOT; };
 		B6D2E635F0EE2AA51DA75E53 /* Pods-RunnerTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.debug.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.debug.xcconfig"; sourceTree = "<group>"; };
 		BE66E3DA5DC490FC35DA06D8 /* Libbox.xcframework */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = wrapper.xcframework; name = Libbox.xcframework; path = ../ios_macos_native/Frameworks/Libbox.xcframework; sourceTree = SOURCE_ROOT; };
+		C46523DCB87D809BECD7E086 /* WebAuthChannel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WebAuthChannel.swift; sourceTree = "<group>"; };
 		D2A03329386621DB3D48EE15 /* geosite-cn.srs */ = {isa = PBXFileReference; includeInIndex = 1; name = "geosite-cn.srs"; path = "../ios_macos_native/RuleSets/geosite-cn.srs"; sourceTree = SOURCE_ROOT; };
 		E418737687427CE53974B7ED /* SystemConfiguration.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SystemConfiguration.framework; path = Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.0.sdk/System/Library/Frameworks/SystemConfiguration.framework; sourceTree = DEVELOPER_DIR; };
 		E77BABE1D12AC4CF6709B529 /* Pods-Runner.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.debug.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.debug.xcconfig"; sourceTree = "<group>"; };
@@ -272,6 +274,7 @@
 				33BA886A226E78AF003329D5 /* Configs */,
 				BFD4A2C71C21BA9C3517954A /* InfoPlist.strings */,
 				A53891EEAEB89C6C6C76E0AD /* TrayController.swift */,
+				C46523DCB87D809BECD7E086 /* WebAuthChannel.swift */,
 			);
 			path = Runner;
 			sourceTree = "<group>";
@@ -594,6 +597,7 @@
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
 				E7F4DA3513E6B979396109E0 /* TrayController.swift in Sources */,
+				7CA8B66DA20A4DD56517880B /* WebAuthChannel.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
