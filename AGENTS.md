@@ -9,7 +9,7 @@
 ## 0. 产品与命名约定（硬性）
 
 - 商业 VPN。英文名 **MirrorSpeed VPN**，中文壳「**镜速加速器**」。
-- 仓库：`github.com/ukmirrortek/mirrorspeed`，**主分支 `main`**（不是 master）。
+- 仓库：`github.com/MirrorTechGroup/mirrorspeed`，**主分支 `main`**（不是 master）。
 - **对外一切**（服务名、目录、日志、二进制、UI）统一用 **MirrorSpeed**，不出现 `awg`/`amneziawg`。
 - **中文壳不出现「VPN」字样**（合规），用「加速器」。
 - git 提交署名：`Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>`。

@@ -50,7 +50,7 @@ export async function GET() {
 
   try {
     const token = cleanEnvToken(process.env.GITHUB_TOKEN)
-    const repo  = cleanEnvToken(process.env.GITHUB_REPO) || 'ukmirrortek/mirrorspeed'
+    const repo  = cleanEnvToken(process.env.GITHUB_REPO) || 'MirrorTechGroup/mirrorspeed'
 
     const reqHeaders: Record<string, string> = {
       Accept: 'application/vnd.github+json',
