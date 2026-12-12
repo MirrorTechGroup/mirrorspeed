@@ -1,7 +1,6 @@
 import { createAdminClient } from '@/lib/supabase/server'
-import { createClient }      from '@supabase/supabase-js'
+import { getAuthUser } from '@/lib/auth-jwt'
 import { NextRequest, NextResponse } from 'next/server'
-import type { Database } from '@/types/database.types'
 
 // ── 邀请码字符集（排除易混淆字符：0/O/I/1/L）──────────────────────────────
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
@@ -12,24 +11,10 @@ function generateReferralCode(): string {
   ).join('')
 }
 
-async function getUserFromBearer(req: NextRequest) {
-  const auth  = req.headers.get('authorization') ?? ''
-  const token = auth.startsWith('Bearer ') ? auth.slice(7) : null
-  if (!token) return null
-  const supabase = createClient<Database>(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    { global: { headers: { Authorization: `Bearer ${token}` } },
-      auth: { autoRefreshToken: false, persistSession: false } },
-  )
-  const { data: { user } } = await supabase.auth.getUser(token)
-  return user
-}
-
 // ── GET /api/mobile/referral ──────────────────────────────────────────────────
 // 返回当前用户的邀请信息：邀请码、邀请人数、累计获得天数、奖励到期时间
 export async function GET(req: NextRequest) {
-  const user = await getUserFromBearer(req)
+  const user = await getAuthUser(req)
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const admin = createAdminClient()
@@ -100,7 +85,7 @@ export async function GET(req: NextRequest) {
 // Body: { code: string }
 // 绑定邀请人（只能绑定一次；不触发奖励，奖励在付款后由 Stripe webhook 发放）
 export async function POST(req: NextRequest) {
-  const user = await getUserFromBearer(req)
+  const user = await getAuthUser(req)
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const body = await req.json().catch(() => ({}))

@@ -1,29 +1,14 @@
 import { createAdminClient } from '@/lib/supabase/server'
-import { createClient }      from '@supabase/supabase-js'
+import { getAuthUser } from '@/lib/auth-jwt'
 import { ensureDeviceCrypto } from '@/lib/device-crypto'
 import { NextRequest, NextResponse } from 'next/server'
-import type { Database } from '@/types/database.types'
-
-async function getUserFromBearer(req: NextRequest) {
-  const auth  = req.headers.get('authorization') ?? ''
-  const token = auth.startsWith('Bearer ') ? auth.slice(7) : null
-  if (!token) return null
-  const supabase = createClient<Database>(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    { global: { headers: { Authorization: `Bearer ${token}` } },
-      auth: { autoRefreshToken: false, persistSession: false } },
-  )
-  const { data: { user } } = await supabase.auth.getUser(token)
-  return user
-}
 
 // POST /api/mobile/device
 // Body: { platform, device_name, device_id?: string }
 // - If device_id is provided and belongs to the user, return it (and create peers if missing).
 // - Otherwise create a new device (max 2 per user).
 export async function POST(req: NextRequest) {
-  const user = await getUserFromBearer(req)
+  const user = await getAuthUser(req)
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const admin = createAdminClient()

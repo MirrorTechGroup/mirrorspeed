@@ -1,10 +1,9 @@
 import { createAdminClient } from '@/lib/supabase/server'
-import { createClient } from '@supabase/supabase-js'
+import { getAuthUser } from '@/lib/auth-jwt'
 import { generateWgConf } from '@/lib/wireguard'
 import { ensureDeviceCrypto } from '@/lib/device-crypto'
 import { lookup as dnsLookup } from 'node:dns/promises'
 import { NextRequest, NextResponse } from 'next/server'
-import type { Database } from '@/types/database.types'
 
 // 券商等「必须显示境外」的域名：客户端据此强制走代理(压过智能分流 airlane-cn 的 CN ip_cidr)，
 // 否则老虎/富途这类中资券商连到中国 IP 会被判直连 → 暴露国内 IP → 被判「国内网络」禁止下单。
@@ -20,20 +19,6 @@ const DEFAULT_FORCE_PROXY_DOMAINS = [
 //   - 每个设备有一对**全局密钥** + 一个**全局唯一 IP**（跨服务器复用）。
 //   - configs 不再在每台服务器预建 peer；只用设备密钥**生成各节点的 WG 配置**返回。
 //   - 服务器侧的 peer 由客户端连接前调 /api/mobile/ensure-peer 按需添加。
-
-async function getUserFromBearer(req: NextRequest) {
-  const auth  = req.headers.get('authorization') ?? ''
-  const token = auth.startsWith('Bearer ') ? auth.slice(7) : null
-  if (!token) return null
-  const supabase = createClient<Database>(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    { global: { headers: { Authorization: `Bearer ${token}` } },
-      auth: { autoRefreshToken: false, persistSession: false } },
-  )
-  const { data: { user } } = await supabase.auth.getUser(token)
-  return user
-}
 
 interface ServerRow {
   id:           string
@@ -76,7 +61,7 @@ interface ServerRow {
 
 // GET /api/mobile/configs?device_id=<optional>
 export async function GET(req: NextRequest) {
-  const user = await getUserFromBearer(req)
+  const user = await getAuthUser(req)
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const admin    = createAdminClient()

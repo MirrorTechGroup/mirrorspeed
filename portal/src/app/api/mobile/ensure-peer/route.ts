@@ -1,8 +1,7 @@
 import { createAdminClient } from '@/lib/supabase/server'
-import { createClient } from '@supabase/supabase-js'
+import { getAuthUser } from '@/lib/auth-jwt'
 import { ensureDeviceCrypto } from '@/lib/device-crypto'
 import { NextRequest, NextResponse } from 'next/server'
-import type { Database } from '@/types/database.types'
 
 // POST /api/mobile/ensure-peer
 // Body: { device_id?: string, server_ids?: string[] }
@@ -10,22 +9,8 @@ import type { Database } from '@/types/database.types'
 // 按需在目标服务器上添加该设备的 peer（不预建、不生成密钥）。
 // 客户端连接某节点前调用（单台）；打开节点列表时批量预热（全部）。幂等。
 
-async function getUserFromBearer(req: NextRequest) {
-  const auth  = req.headers.get('authorization') ?? ''
-  const token = auth.startsWith('Bearer ') ? auth.slice(7) : null
-  if (!token) return null
-  const supabase = createClient<Database>(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    { global: { headers: { Authorization: `Bearer ${token}` } },
-      auth: { autoRefreshToken: false, persistSession: false } },
-  )
-  const { data: { user } } = await supabase.auth.getUser(token)
-  return user
-}
-
 export async function POST(req: NextRequest) {
-  const user = await getUserFromBearer(req)
+  const user = await getAuthUser(req)
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   let body: { device_id?: string; server_ids?: string[]; singbox_only?: boolean } = {}
