@@ -6,7 +6,7 @@ export const metadata: Metadata = {
   title: { absolute: '镜速VPN价格 — 永久免费套餐，付费每月最低 ¥8' },
   description:
     '永久免费套餐无需信用卡；付费去广告、不限时长，一个账号 8 台设备。' +
-    '月付 ¥24，年付每月 ¥9，两年付每月 ¥8。7 天无理由退款。',
+    '月付 ¥24，年付每月 ¥9，两年付每月 ¥8。7 天退款保证。',
   alternates: {
     canonical: `${SITE_URL}/cn/pricing`,
     languages: { en: `${SITE_URL}/pricing`, 'zh-CN': `${SITE_URL}/cn/pricing` },
@@ -14,7 +14,7 @@ export const metadata: Metadata = {
   openGraph: {
     url: `${SITE_URL}/cn/pricing`,
     title: '镜速VPN价格 — 永久免费，付费每月最低 ¥8',
-    description: '永久免费套餐 · 付费每月最低 ¥8 · 不限速 · 8 台设备 · 7 天无理由退款',
+    description: '永久免费套餐 · 付费每月最低 ¥8 · 不限速 · 8 台设备 · 7 天退款保证',
     locale: 'zh_CN',
     images: [{ url: '/og-cn.png', width: 1200, height: 630, alt: '镜速VPN价格' }],
   },

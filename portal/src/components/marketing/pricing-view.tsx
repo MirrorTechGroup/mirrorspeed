@@ -121,7 +121,7 @@ export default function PricingView() {
           <p className="text-center mt-8 text-sm text-app-muted flex items-center justify-center gap-2">
             <Shield className="w-4 h-4 text-accent-cyan" />
             {lang === 'zh'
-              ? '7天无理由退款 · Stripe 安全支付 · 随时取消'
+              ? '7天退款保证 · Stripe 安全支付 · 随时取消'
               : '7-day money-back guarantee · Secure payment via Stripe · Cancel anytime'}
           </p>
         </div>
