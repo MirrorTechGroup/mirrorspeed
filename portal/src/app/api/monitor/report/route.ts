@@ -15,7 +15,7 @@ export const runtime  = 'nodejs'
 //   → 发邮件给 support；节点恢复则清零并(若之前已告警)发恢复邮件。
 
 const FAIL_THRESHOLD   = 2                       // 连续几轮不通才告警
-const ALERT_COOLDOWN_MS = 6 * 60 * 60 * 1000     // 同节点两封告警最小间隔 6h
+const ALERT_COOLDOWN_MS = 24 * 60 * 60 * 1000    // 同节点两封告警最小间隔 24h（每天最多提醒一次）
 const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL || 'support@mirrorspeed.com'
 
 interface ResultItem {
