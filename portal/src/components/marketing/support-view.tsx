@@ -14,6 +14,7 @@ const COPY = {
     email:       'Email address',
     subject:     'Subject (optional)',
     message:     'Describe your issue or question…',
+    messageNote: 'Note: all premium nodes are available for a free trial. Unless all premium nodes are unavailable, refunds are not provided. Thank you for your understanding.',
     send:        'Send Message',
     sending:     'Sending…',
     successTitle: 'Message sent!',
@@ -39,6 +40,7 @@ const COPY = {
     email:       '电子邮件地址',
     subject:     '主题（可选）',
     message:     '描述您的问题或疑问…',
+    messageNote: '备注：尊敬的用户您好！由于平台已经提供免费试用所有优质节点，除非所有优质节点不可用，否则不予退款，感谢您的理解',
     send:        '发送消息',
     sending:     '发送中…',
     successTitle: '消息已发送！',
@@ -206,6 +208,7 @@ export default function SupportView() {
                     onChange={e => setMessage(e.target.value)}
                     required
                     rows={6}
+                    placeholder={c.messageNote}
                     className="w-full rounded-xl border border-border bg-white px-4 py-2.5 text-sm text-gray-900 placeholder:text-gray-400
                                focus:border-mirror focus:outline-none focus:ring-1 focus:ring-mirror transition resize-none"
                   />

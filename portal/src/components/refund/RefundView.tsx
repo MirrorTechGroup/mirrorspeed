@@ -239,8 +239,8 @@ export function RefundView({ defaultEmail }: Props) {
               value={detail}
               onChange={e => setDetail(e.target.value)}
               rows={4}
-              placeholder={L('请描述你遇到的问题，如地区、运营商、节点名称、出现的现象等，便于我们快速处理。',
-                             'Please describe the issue — region, ISP, node name, what happened — so we can help quickly.')}
+              placeholder={L('请描述你遇到的问题，如地区、运营商、节点名称、出现的现象等，便于我们快速处理。备注：由于平台已经提供免费试用所有优质节点，除非所有优质节点不可用，否则不予退款，感谢您的理解',
+                             'Please describe the issue — region, ISP, node name, what happened — so we can help quickly. Note: all premium nodes are available for a free trial; unless all premium nodes are unavailable, refunds are not provided. Thank you for your understanding.')}
               className="w-full rounded-lg border border-border bg-white/5 px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-mirror focus:outline-none"
             />
           </div>
