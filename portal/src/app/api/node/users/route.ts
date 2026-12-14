@@ -34,12 +34,14 @@ export async function GET(req: NextRequest) {
   const MON_HY2  = process.env.MONITOR_HY2_PASSWORD
   if (MON_UUID && MON_HY2) users.push({ name: 'ms-monitor', uuid: MON_UUID, hy2_password: MON_HY2 })
 
-  // 全量有效设备（活跃 + 有 sb 凭据）。分页读，解密 hy2 密码。
+  // 全量【已配置凭据】设备（有 sb_uuid 即含,不按 is_active 过滤)。分页读,解密 hy2。
+  // 为何不按 is_active:该标记不可靠(可能对订阅仍有效的设备 stale-false),曾用它过滤导致误删真实用户
+  //（纯 sing-box 节点 ensure-peer 的 AWG-first-return bug 又无法自愈重配)。故 export 给全集,
+  // 由节点 reconcile 只清外来注入(非 ms-);真正的撤销走订阅感知的显式 remove(阶段三)。
   const PAGE = 1000
   for (let offset = 0; ; offset += PAGE) {
     const { data: rows, error } = await (admin.from('vpn_devices') as any)
       .select('id, sb_uuid, hy2_password_enc')
-      .eq('is_active', true)
       .not('sb_uuid', 'is', null)
       .range(offset, offset + PAGE - 1)
     if (error) return NextResponse.json({ error: 'db error', detail: error.message }, { status: 500 })

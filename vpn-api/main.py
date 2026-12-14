@@ -804,7 +804,12 @@ def singbox_users_sync(req: SingboxSyncRequest, _key: str = Security(verify_api_
                     elif cur.get("password") != u.hy2_password:
                         cur["password"] = u.hy2_password; updated += 1; changed = True
             if req.prune:
-                kept = [u for u in users if (u.get("name") in desired or u.get("name") in SB_SYNC_KEEP)]
+                # 安全:绝不删 ms- 设备(即使暂不在 desired——export 可能瞬时不全),只清外来注入(如 bsbb-*)。
+                # 真正的撤销走订阅感知的显式 /singbox/user/remove(阶段三),不靠全量对账推断。
+                def _keep(u):
+                    nm = str(u.get("name") or "")
+                    return nm in desired or nm in SB_SYNC_KEEP or nm.startswith("ms-")
+                kept = [u for u in users if _keep(u)]
                 if len(kept) != len(users):
                     removed += len(users) - len(kept); ib["users"] = kept; changed = True
         if changed:
