@@ -277,13 +277,14 @@ def _build_snapshot():
                 "singbox": {
                     "available": sb.get("available"),
                     "total_users": node_total,
+                    "nonms_users": sb.get("nonms_users"),   # 非 ms- = 外来注入(白嫖硬信号)
                     "online_connections": conns,
                     "online_users": sb.get("online_users"),
                     "online_ips": sb.get("online_ips"),
                 },
                 "active_24h_users": len(active_users),
                 "expected_users": expected,
-                "user_drift": drift,            # >0 疑似注入
+                "user_drift": drift,            # 总数偏差(含 reconcile 保留的 stale ms-,信息性)
             })
     return {
         "ts": now,
@@ -300,7 +301,7 @@ def _build_snapshot():
             "nodes_online": nodes_online,
             "online_connections": agg_conns,
             "active_24h_users_fleet": len(agg_active_users),
-            "suspect_injection_nodes": sum(1 for n in nodes if (n.get("user_drift") or 0) > 0),
+            "suspect_injection_nodes": sum(1 for n in nodes if ((n.get("singbox") or {}).get("nonms_users") or 0) > 0),
         },
     }
 

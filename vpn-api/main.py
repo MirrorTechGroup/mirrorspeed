@@ -875,6 +875,21 @@ def _singbox_user_count() -> int:
         pass
     return 0
 
+def _singbox_user_breakdown() -> dict:
+    """vless 用户数拆分:total / 非 ms-(=外来注入,防白嫖硬信号)。"""
+    total = nonms = 0
+    try:
+        for ib in _sb_load().get("inbounds", []):
+            if ib.get("type") == "vless":
+                for u in ib.get("users", []):
+                    total += 1
+                    if not str(u.get("name") or "").startswith("ms-"):
+                        nonms += 1
+                break
+    except Exception:
+        pass
+    return {"total_users": total, "nonms_users": nonms}
+
 @app.get("/node/snapshot")
 def node_snapshot(_key: str = Security(verify_api_key)):
     """主机资源 + sing-box 在线 快照(Oracle 采集器用)。"""
@@ -900,7 +915,7 @@ def node_snapshot(_key: str = Security(verify_api_key)):
         return {
             "ts": datetime.utcnow().isoformat() + "Z",
             "host": host,
-            "singbox": {**_singbox_online(), "total_users": _singbox_user_count()},
+            "singbox": {**_singbox_online(), **_singbox_user_breakdown()},
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
