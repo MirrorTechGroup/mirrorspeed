@@ -306,7 +306,7 @@ def main() -> None:
 
     print(f'[sync] ok={len(ok)} failed={len(bad)} '
           f'| suspended={q["suspended"]} resumed={q["resumed"]}'
-          + (f' | failures: {", ".join(f"{b["server"]}({b["error"]})" for b in bad)}' if bad else ''))
+          + (' | failures: ' + ', '.join(f"{b['server']}({b['error']})" for b in bad) if bad else ''))
 
 
 if __name__ == '__main__':
