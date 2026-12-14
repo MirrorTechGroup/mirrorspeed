@@ -9,8 +9,10 @@ PartOf=sing-box.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+# Defaults; override by creating /etc/mirrorspeed/bandwidth.env with FREE_RATE=/PAID_RATE=
 Environment=FREE_RATE=4mbit
-Environment=PAID_RATE=10mbit
+Environment=PAID_RATE=20mbit
+EnvironmentFile=-/etc/mirrorspeed/bandwidth.env
 ExecStart=/opt/mirrorspeed/ms-singbox-bandwidth.sh
 # Best-effort teardown on stop
 ExecStop=/bin/sh -c 'tc qdisc del dev ifb0 root 2>/dev/null; nft delete table inet msbw 2>/dev/null; true'

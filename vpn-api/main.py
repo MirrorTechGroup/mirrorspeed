@@ -770,18 +770,67 @@ class SingboxSyncUser(BaseModel):
     name:         str = Field(..., pattern=r"[a-zA-Z0-9_\-]{1,64}")
     uuid:         str = Field(..., min_length=1)
     hy2_password: str = Field(..., min_length=1)
+    tier:         str = "free"   # free | paid | exempt —— 驱动分级限速(route auth_user→routing_mark)
 
 class SingboxSyncRequest(BaseModel):
     users: list[SingboxSyncUser]
     prune: bool = True
 
+# ── 分级限速:按 tier 维护 sing-box route 的打标规则(配合 ms-singbox-bandwidth.sh 的 tc)──
+# free→direct-free(routing_mark 1)/paid→direct-paid(mark 2)/exempt+节点自身→direct(不标记)。
+# 幂等:仅当 paid/exempt 名单或用户 inbound 变化时才改 config(由调用方据此 reload 一次)。
+# 保留节点上已有的其它 route 规则(非本功能的),把本功能规则排在最前(打标不改目的地,都是 direct)。
+def _sync_tier_routing(cfg: dict, desired: dict) -> bool:
+    paid   = sorted(n for n, u in desired.items() if getattr(u, "tier", "free") == "paid")
+    exempt = sorted(n for n, u in desired.items() if getattr(u, "tier", "free") == "exempt")
+    user_inbounds = sorted(
+        ib.get("tag") for ib in cfg.get("inbounds", [])
+        if ib.get("type") in ("vless", "trojan", "hysteria2") and ib.get("tag")
+    )
+    changed = False
+    obs = cfg.setdefault("outbounds", [])
+    have = {o.get("tag"): o for o in obs}
+    if "direct" not in have:
+        obs.append({"type": "direct", "tag": "direct"}); have = {o.get("tag"): o for o in obs}; changed = True
+    for tag, mark in (("direct-free", 1), ("direct-paid", 2)):
+        o = have.get(tag)
+        if o is None:
+            obs.append({"type": "direct", "tag": tag, "routing_mark": mark}); changed = True
+        elif o.get("type") != "direct" or o.get("routing_mark") != mark:
+            o["type"] = "direct"; o["routing_mark"] = mark; changed = True
+
+    managed = []
+    if exempt:        managed.append({"auth_user": exempt, "outbound": "direct"})
+    if paid:          managed.append({"auth_user": paid,   "outbound": "direct-paid"})
+    if user_inbounds: managed.append({"inbound": user_inbounds, "outbound": "direct-free"})
+
+    route = cfg.setdefault("route", {})
+    old = route.get("rules", []) or []
+    def _is_mine(r: dict) -> bool:
+        ob = r.get("outbound")
+        if ob in ("direct-free", "direct-paid"):
+            return True
+        if ob == "direct" and "ms-monitor" in (r.get("auth_user") or []):
+            return True
+        return False
+    others = [r for r in old if not _is_mine(r)]
+    new_rules = managed + others
+    if old != new_rules:
+        route["rules"] = new_rules; changed = True
+    if not route.get("final"):
+        route["final"] = "direct"; changed = True
+    return changed
+
+
 @app.post("/singbox/users/sync", status_code=200)
 def singbox_users_sync(req: SingboxSyncRequest, _key: str = Security(verify_api_key)):
-    """全量对账：令各 inbound 的 users 与 desired 一致（keep-list 除外）。只 reload 一次。"""
+    """全量对账：令各 inbound 的 users 与 desired 一致（keep-list 除外）。只 reload 一次。
+    同时按 tier 维护分级限速打标规则(direct-free/direct-paid)。"""
     if req.prune and not req.users:
         raise HTTPException(status_code=400, detail="refusing to prune with empty desired set")
     desired = {u.name: u for u in req.users}
     added = updated = removed = 0
+    paid_n = sum(1 for u in req.users if getattr(u, "tier", "free") == "paid")
     with _sb_lock:
         cfg = _sb_load()
         changed = False
@@ -812,10 +861,13 @@ def singbox_users_sync(req: SingboxSyncRequest, _key: str = Security(verify_api_
                 kept = [u for u in users if _keep(u)]
                 if len(kept) != len(users):
                     removed += len(users) - len(kept); ib["users"] = kept; changed = True
+        # 分级限速:按 tier 维护 route 打标规则(与用户对账合并,只 reload 一次)
+        if _sync_tier_routing(cfg, desired):
+            changed = True
         if changed:
             _sb_save_reload(cfg)
     return {"ok": True, "changed": changed, "desired": len(desired),
-            "added": added, "updated": updated, "removed": removed}
+            "added": added, "updated": updated, "removed": removed, "paid": paid_n}
 
 
 # ══════════════════════════════════════════════════════════════════════════

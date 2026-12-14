@@ -22,8 +22,11 @@
 # user-reconcile step (ms-usersync), which knows each user's tier from /api/node/users.
 set -euo pipefail
 
+# Rates are configurable: env, or /etc/mirrorspeed/bandwidth.env (FREE_RATE=/PAID_RATE=),
+# or the systemd unit's EnvironmentFile. Defaults: free 4Mbit, paid 20Mbit.
+[ -f /etc/mirrorspeed/bandwidth.env ] && . /etc/mirrorspeed/bandwidth.env
 FREE_RATE="${FREE_RATE:-4mbit}"
-PAID_RATE="${PAID_RATE:-10mbit}"
+PAID_RATE="${PAID_RATE:-20mbit}"
 WAN="${WAN:-$(ip route show default 2>/dev/null | awk '{print $5; exit}')}"
 IFB="${IFB:-ifb0}"
 [ -n "$WAN" ] || { echo "[ms-bandwidth] no default-route iface found" >&2; exit 1; }
