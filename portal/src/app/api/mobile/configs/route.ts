@@ -57,7 +57,11 @@ interface ServerRow {
   hy2_hop_max:  number | null
   ws_path:      string | null
   cf_host:      string | null
+  lifecycle_state: string | null   // enrolling/active/draining/retired（见 docs/architecture-control-data-plane.md §4）
 }
+
+// 某地区连续失败 ≥ 此轮数 → 对【该地区】隐藏该节点（比告警阈值稍保守，避免抖动误杀）。
+const REGION_DOWN_THRESHOLD = 3
 
 // GET /api/mobile/configs?device_id=<optional>
 export async function GET(req: NextRequest) {
@@ -134,10 +138,34 @@ export async function GET(req: NextRequest) {
              awg_jc, awg_jmin, awg_jmax, awg_s1, awg_s2, awg_h1, awg_h2, awg_h3, awg_h4,
              cf_relay_url, active_peers, max_peers, load_percent, status,
              sb_enabled, awg_enabled, reality_pbk, reality_sid, reality_sni, reality_port,
-             hy2_port, hy2_obfs, hy2_hop_min, hy2_hop_max, ws_path, cf_host`)
+             hy2_port, hy2_obfs, hy2_hop_min, hy2_hop_max, ws_path, cf_host, lifecycle_state`)
     .eq('is_active', true)
     .order('sort_order') as { data: ServerRow[] | null }
-  const servers = (serversRaw ?? []) as ServerRow[]
+  const allServers = (serversRaw ?? []) as ServerRow[]
+
+  // ── 生命周期 + 分区可达性过滤（见 docs/architecture-control-data-plane.md §4 / §4.1）──
+  //   1) lifecycle_state 非 active（draining/retired）→ 对【所有】用户隐藏；
+  //   2) 分区可达：该用户所在地区若对某节点连续失败 ≥ 阈值 → 只对【该地区】隐藏
+  //      （缺数据不隐藏；过滤后若为空则兜底不隐藏，避免误杀导致全黑）。
+  //   纯服务端逻辑，老客户端只是"拿到的节点列表变少"，无需发版。
+  let servers = allServers.filter(s => (s.lifecycle_state ?? 'active') === 'active')
+  {
+    const country = (req.headers.get('x-vercel-ip-country') ?? '').toUpperCase()
+    const region  = country === 'CN' ? 'cn' : null   // 目前仅有境内(cn)探测视角
+    if (region && servers.length) {
+      const { data: hs } = await (admin.from('node_health_state') as any)
+        .select('server_id, consecutive_fail').eq('region', region)
+      const down = new Set<string>(
+        ((hs ?? []) as any[])
+          .filter(r => (r.consecutive_fail ?? 0) >= REGION_DOWN_THRESHOLD)
+          .map(r => r.server_id as string),
+      )
+      if (down.size) {
+        const filtered = servers.filter(s => !down.has(s.id))
+        if (filtered.length) servers = filtered   // 兜底：过滤后为空则不隐藏
+      }
+    }
+  }
 
   // ── 解析每台 endpoint 公网 IP（AllowedIPs carve-out 防 WG-in-WG 环路）──
   const endpointHosts = Array.from(new Set(servers.map(s => s.endpoint).filter(Boolean)))
