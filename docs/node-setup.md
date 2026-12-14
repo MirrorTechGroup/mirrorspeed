@@ -40,8 +40,9 @@ sudo DOMAIN=<该节点域名> NODE_NAME=<大写DB name> bash vpn/04-singbox-setu
 > 监控：`GET /node/snapshot`（节点 vpn-api）= 主机资源（cpu/mem/disk/网卡上下行/load/uptime）
 > + sing-box 在线（`total_users`、`online_connections/users/ips`，经本地 clash_api）。
 > 由 Oracle 控制机采集器拉取、本地存快照（不写 Supabase），admin 后台按需读取。
-> 存量节点补这套：`git pull` 后重跑 `bash vpn/04-singbox-setup.sh`（幂等），或单独
-> `bash vpn/12-usersync-setup.sh` 装对账 agent（clash_api 需 04 重写配置才会加上）。
+> 存量节点补这套 **别重跑 04**（04 每次都重新生成 reality 密钥，会断掉所有存量客户端）——
+> 用非破坏性脚本 `sudo bash vpn/monitor/backfill-node.sh`（注入 clash_api 到现有配置 +
+> 部署带 `/node/snapshot` 的 vpn-api + 装对账 agent，不动密钥/用户）。
 
 把打印的 **UPDATE** 贴进 Supabase（**只跑 UPDATE，不要跑它下面的 INSERT**——行已存在，INSERT 会多插重复）。
 ⚠️ **`reality_sni` 必须是纯域名**（如 `'www.microsoft.com'`）——复制时若被转成 markdown 链接
