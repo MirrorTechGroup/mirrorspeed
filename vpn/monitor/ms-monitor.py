@@ -68,11 +68,16 @@ _NOVERIFY = ssl.create_default_context()
 _NOVERIFY.check_hostname = False
 _NOVERIFY.verify_mode = ssl.CERT_NONE
 
+USERS_REFRESH_SEC = int(ENV.get("MONITOR_USERS_REFRESH_SEC") or os.getenv("MONITOR_USERS_REFRESH_SEC") or "300")
+
 _LOCK = threading.Lock()
 # node_name -> {"meta":{...}, "snap":{...}, "ok":bool, "ts":epoch, "err":str, "seen":{user:last_epoch}}
 _STATE = {}
 _SERVERS = []          # [{name, api_url, api_secret, lifecycle_state}]
 _SERVERS_TS = 0.0
+# 用户/套餐汇总(Oracle 直接查 Supabase,不经 Vercel)。
+_USERS = {"summary": {}, "list": [], "ts": 0.0, "err": ""}
+_USERS_TS = 0.0
 
 
 def _http_json(url, headers=None, timeout=8, insecure=False):
@@ -95,6 +100,59 @@ def _refresh_servers():
     ) or []
     _SERVERS = [r for r in rows if r.get("api_url") and r.get("api_secret")]
     _SERVERS_TS = time.time()
+
+
+def _supabase_paged(base):
+    """分页读全表(PostgREST 默认上限 1000/次)。base 不含 limit/offset。"""
+    out, off, step = [], 0, 1000
+    while True:
+        sep = "&" if "?" in base else "?"
+        rows = _supabase_get(f"{base}{sep}limit={step}&offset={off}") or []
+        out.extend(rows)
+        if len(rows) < step:
+            break
+        off += step
+    return out
+
+
+def _refresh_users():
+    """从 Supabase 汇总已配置设备 + 套餐(付费=有 status='active' 且未过期的订阅)。
+    产出:总数/免费/付费 + 清单(deviceId, tier)。全在 Oracle 本地,admin 按需拉。"""
+    global _USERS, _USERS_TS
+    try:
+        now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        subs = _supabase_paged(
+            "subscriptions?status=eq.active&select=user_id,expires_at"
+        )
+        paid_uids = set()
+        for s in subs:
+            exp = s.get("expires_at")
+            if not exp or exp > now_iso:
+                if s.get("user_id"):
+                    paid_uids.add(s["user_id"])
+        devs = _supabase_paged("vpn_devices?sb_uuid=not.is.null&select=id,user_id")
+        lst, free, paid = [], 0, 0
+        for d in devs:
+            tier = "paid" if d.get("user_id") in paid_uids else "free"
+            if tier == "paid":
+                paid += 1
+            else:
+                free += 1
+            lst.append({"device_id": d["id"], "user_id": d.get("user_id"), "tier": tier})
+        with _LOCK:
+            _USERS = {
+                "summary": {"total_devices": len(devs), "free": free, "paid": paid,
+                            "paid_users": len(paid_uids)},
+                "list": lst,
+                "ts": time.time(),
+                "err": "",
+            }
+        _USERS_TS = time.time()
+    except Exception as e:
+        with _LOCK:
+            _USERS["err"] = str(e)[:200]
+        _USERS_TS = time.time()
+        print(f"[monitor] refresh_users error: {e}", file=sys.stderr)
 
 
 def _load_state():
@@ -160,12 +218,14 @@ def _poll_one(srv):
 
 
 def _poll_loop():
-    global _SERVERS_TS
+    global _SERVERS_TS, _USERS_TS
     _load_state()
     while True:
         try:
             if time.time() - _SERVERS_TS > SERVERS_REFRESH_SEC or not _SERVERS:
                 _refresh_servers()
+            if time.time() - _USERS_TS > USERS_REFRESH_SEC or not _USERS.get("ts"):
+                _refresh_users()
             srvs = list(_SERVERS)
             if srvs:
                 with ThreadPoolExecutor(max_workers=min(12, len(srvs))) as ex:
@@ -185,6 +245,11 @@ def _build_snapshot():
     agg_conns = 0
     nodes_online = 0
     with _LOCK:
+        users_summary = dict(_USERS.get("summary") or {})
+        users_ts = _USERS.get("ts")
+        users_err = _USERS.get("err", "")
+        # 每台节点应有用户数 = 已配置设备数 + 1(ms-monitor)。节点为全量不分片,各节点应一致。
+        expected = (users_summary.get("total_devices") or 0) + 1 if users_summary else None
         for name, node in sorted(_STATE.items()):
             snap = node.get("snap") or {}
             host = snap.get("host") or {}
@@ -198,9 +263,10 @@ def _build_snapshot():
                 nodes_online += 1
             conns = int(sb.get("online_connections") or 0)
             agg_conns += conns
-            # 聚合用的用户名单(online now 没返回名单,用 active 近似 online 的交集不准;
-            # online 聚合用连接数,active 聚合用名单并集)
             agg_active_users.update(active_users)
+            # 防白嫖偏差:节点实际 sing-box 用户数 - 应有数。>0 = 有外来注入(bsbb 之流)。
+            node_total = sb.get("total_users")
+            drift = (node_total - expected) if (node_total is not None and expected is not None) else None
             nodes.append({
                 "name": name,
                 "lifecycle_state": (node.get("meta") or {}).get("lifecycle_state"),
@@ -210,23 +276,31 @@ def _build_snapshot():
                 "host": host,
                 "singbox": {
                     "available": sb.get("available"),
-                    "total_users": sb.get("total_users"),
+                    "total_users": node_total,
                     "online_connections": conns,
                     "online_users": sb.get("online_users"),
                     "online_ips": sb.get("online_ips"),
                 },
                 "active_24h_users": len(active_users),
+                "expected_users": expected,
+                "user_drift": drift,            # >0 疑似注入
             })
     return {
         "ts": now,
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
         "poll_sec": POLL_SEC,
         "nodes": nodes,
+        "users": {
+            **users_summary,
+            "age_sec": round(now - float(users_ts), 1) if users_ts else None,
+            "err": users_err,
+        },
         "totals": {
             "nodes_total": len(nodes),
             "nodes_online": nodes_online,
             "online_connections": agg_conns,
             "active_24h_users_fleet": len(agg_active_users),
+            "suspect_injection_nodes": sum(1 for n in nodes if (n.get("user_drift") or 0) > 0),
         },
     }
 
@@ -243,17 +317,30 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _authed(self):
+        auth = self.headers.get("Authorization", "")
+        tok = auth[7:] if auth.startswith("Bearer ") else ""
+        return bool(tok) and tok == READ_TOKEN
+
     def do_GET(self):
-        if self.path == "/healthz":
+        path = self.path.split("?")[0]
+        if path == "/healthz":
             self._send(200, {"ok": True})
             return
-        if self.path.split("?")[0] == "/snapshot":
-            auth = self.headers.get("Authorization", "")
-            tok = auth[7:] if auth.startswith("Bearer ") else ""
-            if not tok or tok != READ_TOKEN:
+        if path in ("/snapshot", "/users"):
+            if not self._authed():
                 self._send(401, {"error": "unauthorized"})
                 return
-            self._send(200, _build_snapshot())
+            if path == "/snapshot":
+                self._send(200, _build_snapshot())
+            else:  # /users 全量清单(可能数千条,admin 按需拉)
+                with _LOCK:
+                    self._send(200, {
+                        "summary": dict(_USERS.get("summary") or {}),
+                        "ts": _USERS.get("ts"),
+                        "err": _USERS.get("err", ""),
+                        "users": list(_USERS.get("list") or []),
+                    })
             return
         self._send(404, {"error": "not found"})
 
