@@ -28,6 +28,15 @@ interface Insights {
   days: number; total_samples: number; first_sample_at: string | null
   all: HourPoint[]; servers: { server_id: string; hours: HourPoint[] }[]
 }
+// 新架构监控（经 Oracle 控制机）
+interface MonHost { cpu_percent?: number; mem_percent?: number; disk_percent?: number; net_rx_mbps?: number; net_tx_mbps?: number; load_1m?: number }
+interface MonSingbox { available?: boolean; total_users?: number; nonms_users?: number; online_connections?: number; online_users?: number; online_ips?: number }
+interface MonNode { name: string; ok: boolean; age_sec: number; err?: string; host?: MonHost; singbox?: MonSingbox; user_drift?: number | null }
+interface MonSnapshot {
+  generated_at: string; poll_sec: number; nodes: MonNode[]
+  users?: { total_devices?: number; free?: number; paid?: number; paid_users?: number; err?: string }
+  totals: { nodes_total: number; nodes_online: number; online_connections: number; active_24h_users_fleet: number; suspect_injection_nodes: number }
+}
 
 function fmtUptime(s: number): string {
   const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600)
@@ -45,6 +54,17 @@ export default function AdminDashboard() {
   const [err, setErr] = useState<string | null>(null)
   const [fetchedAt, setFetchedAt] = useState('')
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  const [mon, setMon] = useState<MonSnapshot | null>(null)
+  const [monErr, setMonErr] = useState<string | null>(null)
+
+  const loadMonitor = useCallback(async () => {
+    try {
+      const res = await fetch('/api/admin/monitor', { cache: 'no-store' })
+      const data = await res.json()
+      if (!res.ok) { setMonErr(data?.error ?? `HTTP ${res.status}`); return }
+      setMon(data.snapshot); setMonErr(null)
+    } catch (e: any) { setMonErr(String(e?.message ?? e)) }
+  }, [])
 
   const load = useCallback(async (mode: 'quick' | 'live' = 'live') => {
     setErr(null)
@@ -75,9 +95,11 @@ export default function AdminDashboard() {
   useEffect(() => {
     ;(async () => { await load('quick'); load('live') })()
     loadInsights()
-    const t = setInterval(() => { load('live'); loadInsights() }, REFRESH_MS)
-    return () => clearInterval(t)
-  }, [load, loadInsights])
+    loadMonitor()
+    const t = setInterval(() => { load('live'); loadInsights(); loadMonitor() }, REFRESH_MS)
+    const tm = setInterval(loadMonitor, 60 * 1000)   // 监控面板 1min 刷新（Oracle 侧已算好，拉一次很轻）
+    return () => { clearInterval(t); clearInterval(tm) }
+  }, [load, loadInsights, loadMonitor])
 
   const toggle = (id: string) => setExpanded(s => {
     const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n
@@ -119,7 +141,63 @@ export default function AdminDashboard() {
         {err && <div className="mb-4 rounded-lg bg-red-500/10 border border-red-500/30 px-4 py-3 text-sm text-red-400">加载失败：{err}</div>}
         {loading && <div className="text-app-muted mb-4">加载中…</div>}
 
-        {/* 全网汇总 */}
+        {/* sing-box 实时监控（新口径 · 经 Oracle 控制机：不扇出抓节点、不占 Supabase） */}
+        <section className="mb-6">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-heading text-lg font-bold">sing-box 实时监控 <span className="text-xs font-normal text-app-muted">· 经 Oracle 控制机</span></h2>
+            {mon && <span className="text-xs text-app-muted">更新 {new Date(mon.generated_at).toLocaleString()} · 每 {mon.poll_sec}s 采集</span>}
+          </div>
+          {monErr && <div className="mb-3 rounded-lg bg-red-500/10 border border-red-500/30 px-4 py-3 text-sm text-red-400">监控源不可用：{monErr}</div>}
+          {!mon && !monErr && <div className="text-app-muted text-sm mb-3">监控加载中…</div>}
+          {mon && (
+            <>
+              <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-6">
+                <Stat big label="在线节点" value={`${mon.totals.nodes_online}/${mon.totals.nodes_total}`} accent />
+                <Stat big label="实时连接" value={String(mon.totals.online_connections)} />
+                <Stat big label="总设备" value={String(mon.users?.total_devices ?? '—')} />
+                <Stat big label="免费" value={String(mon.users?.free ?? '—')} />
+                <Stat big label="付费" value={String(mon.users?.paid ?? '—')} />
+                <Stat big label="白嫖告警" value={String(mon.totals.suspect_injection_nodes)} accent={mon.totals.suspect_injection_nodes > 0} />
+              </div>
+              <div className="overflow-x-auto rounded-2xl glass-panel ring-1 ring-white/5">
+                <table className="w-full text-sm">
+                  <thead className="text-app-muted text-xs">
+                    <tr className="border-b border-white/10">
+                      <th className="px-3 py-2 text-left">节点</th><th className="px-2 py-2">状态</th>
+                      <th className="px-2 py-2">CPU%</th><th className="px-2 py-2">内存%</th><th className="px-2 py-2">磁盘%</th>
+                      <th className="px-2 py-2">↓Mbps</th><th className="px-2 py-2">↑Mbps</th>
+                      <th className="px-2 py-2">连接</th><th className="px-2 py-2">在线IP</th><th className="px-2 py-2">用户</th><th className="px-2 py-2">白嫖</th>
+                    </tr>
+                  </thead>
+                  <tbody className="font-mono text-xs">
+                    {mon.nodes.map(n => {
+                      const h = n.host ?? {}, s = n.singbox ?? {}
+                      const nonms = s.nonms_users ?? 0
+                      return (
+                        <tr key={n.name} className="border-b border-white/5">
+                          <td className="px-3 py-2 font-sans font-medium">{n.name}</td>
+                          <td className={`px-2 py-2 text-center font-sans ${n.ok ? 'text-emerald-300' : 'text-red-400'}`}>{n.ok ? '在线' : '离线'}</td>
+                          <td className="px-2 py-2 text-center">{h.cpu_percent ?? '—'}</td>
+                          <td className="px-2 py-2 text-center">{h.mem_percent ?? '—'}</td>
+                          <td className="px-2 py-2 text-center">{h.disk_percent ?? '—'}</td>
+                          <td className="px-2 py-2 text-center">{h.net_rx_mbps ?? '—'}</td>
+                          <td className="px-2 py-2 text-center">{h.net_tx_mbps ?? '—'}</td>
+                          <td className="px-2 py-2 text-center">{s.online_connections ?? '—'}</td>
+                          <td className="px-2 py-2 text-center">{s.online_ips ?? '—'}</td>
+                          <td className="px-2 py-2 text-center">{s.total_users ?? '—'}</td>
+                          <td className={`px-2 py-2 text-center ${nonms > 0 ? 'text-red-400 font-bold' : ''}`}>{s.nonms_users ?? '—'}</td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <p className="mt-2 text-[11px] text-app-muted">在线按 IP/连接计（sing-box 不暴露用户名，精确到用户待 Layer 2）；“白嫖”=非 ms- 注入用户数，&gt;0 需排查。</p>
+            </>
+          )}
+        </section>
+
+        {/* 全网汇总（旧 AWG 口径，逐步淘汰） */}
         <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
           <Stat big label="当前在线" value={dash(totalOnline)} accent />
           <Stat big label="24 小时活跃" value={dash(total24)} />
