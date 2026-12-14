@@ -40,3 +40,5 @@ client/.release-secrets.local
 
 # 博客后台登录凭据（本机专用，绝不提交）
 .wp-creds.local
+__pycache__/
+*.pyc
