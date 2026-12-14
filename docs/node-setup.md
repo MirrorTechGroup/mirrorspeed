@@ -31,9 +31,17 @@ sudo DOMAIN=<该节点域名> NODE_NAME=<大写DB name> bash vpn/04-singbox-setu
 # 例：DOMAIN=us02.dedione.mirrorspeed.com NODE_NAME=US02
 # EMAIL 可省（默认 admin@mirrorspeed.com，仅证书到期通知）
 ```
-脚本会：装 sing-box + certbot、签/复用证书、生成 Reality 密钥 + hy2 obfs、写配置、
-nftables 端口跳跃、起服务、**[7.5/8] 自动修正并重启 vpn-api（直连 TLS :8443）**、
-最后**打印现成的 UPDATE SQL**（值已填好）。
+脚本会：装 sing-box + certbot、签/复用证书、生成 Reality 密钥 + hy2 obfs、写配置
+（含 `experimental.clash_api` 本地 127.0.0.1:9090，供实时在线统计）、nftables 端口跳跃、
+起服务、**[7.5/8] 自动修正并重启 vpn-api（直连 TLS :8443）**、
+**[7.8/8] 装阶段二全量对账 agent（`ms-usersync.timer`，每 10min 主动出站拉控制面对齐用户）
++ `/node/snapshot` 监控冒烟**、最后**打印现成的 UPDATE SQL**（值已填好）。
+
+> 监控：`GET /node/snapshot`（节点 vpn-api）= 主机资源（cpu/mem/disk/网卡上下行/load/uptime）
+> + sing-box 在线（`total_users`、`online_connections/users/ips`，经本地 clash_api）。
+> 由 Oracle 控制机采集器拉取、本地存快照（不写 Supabase），admin 后台按需读取。
+> 存量节点补这套：`git pull` 后重跑 `bash vpn/04-singbox-setup.sh`（幂等），或单独
+> `bash vpn/12-usersync-setup.sh` 装对账 agent（clash_api 需 04 重写配置才会加上）。
 
 把打印的 **UPDATE** 贴进 Supabase（**只跑 UPDATE，不要跑它下面的 INSERT**——行已存在，INSERT 会多插重复）。
 ⚠️ **`reality_sni` 必须是纯域名**（如 `'www.microsoft.com'`）——复制时若被转成 markdown 链接

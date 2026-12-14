@@ -236,6 +236,15 @@ DROPIN
   fi
 fi
 
+# [7.8/8] 阶段二:装节点全量对账 agent(ms-usersync.timer,每10min) + clash_api/snapshot 监控冒烟。
+# 幂等;失败不致命(不影响 VPN 连接,可稍后单独重跑 12-usersync-setup.sh)。
+USERSYNC_SH="$(cd "$(dirname "$0")" && pwd)/12-usersync-setup.sh"
+if [[ -f "$USERSYNC_SH" ]]; then
+  PORTAL_URL="${PORTAL_URL:-}" bash "$USERSYNC_SH" || echo "    WARN: 对账 agent 安装失败,稍后重跑 bash vpn/12-usersync-setup.sh"
+else
+  echo "    WARN: 12-usersync-setup.sh 缺失,跳过阶段二对账 agent(git pull 后重跑)"
+fi
+
 # 自动读本机 vpn-api 的真实 api_secret(避免手填占位符)；NODE_NAME 为 vpn_servers.name。
 API_SECRET=$(grep -m1 '^VPN_API_SECRET=' /opt/mirrorspeed/vpn-api/.env 2>/dev/null | cut -d= -f2-)
 NODE_NAME="${NODE_NAME:-<填该节点在 vpn_servers 的 name>}"
