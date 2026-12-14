@@ -1,0 +1,19 @@
+[Unit]
+Description=MirrorSpeed monitoring collector + read API (control plane, Oracle)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/mirrorspeed/vpn/monitor/ms-monitor.py
+Restart=on-failure
+RestartSec=5
+StateDirectory=ms-monitor
+# 读 /etc/mirrorspeed/sync-servers.env(service key + MONITOR_READ_TOKEN)
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ms-monitor
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,11 @@
+# MirrorSpeed 监控只读接口的 TLS 前置(Caddy 自动签发/续期 Let's Encrypt)。
+# 由 setup.sh 写入 /etc/caddy/Caddyfile(按 MONITOR_DOMAIN 替换占位域名)。
+# 反代到本地采集器 127.0.0.1:8900;鉴权由采集器的 Bearer token 负责,Caddy 只管 TLS。
+{
+	email admin@mirrorspeed.com
+}
+
+cms.mirrorspeed.com {
+	encode gzip
+	reverse_proxy 127.0.0.1:8900
+}
