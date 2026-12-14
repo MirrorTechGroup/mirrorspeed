@@ -755,3 +755,59 @@ def singbox_user_remove(req: SingboxUserRemove, _key: str = Security(verify_api_
         if changed:
             _sb_save_reload(cfg)
     return {"ok": True, "changed": changed}
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# 新架构阶段二：全量对账(见 docs/architecture-control-data-plane.md §5)。
+# 控制面(portal)给出该节点【全量有效用户】，节点一次性 add/update/prune 后只 reload 一次。
+# 以控制面为准：多删(不在 desired 且不在 keep-list) + 少补；bsbb-* 等外来注入会被自动清掉。
+# 安全：desired 为空且 prune 时拒绝(避免 portal 抓取失败把用户清空)。
+# keep-list：永不删除的系统用户名(默认含监控 ms-monitor，即使 portal 漏发也不误删)。
+# ══════════════════════════════════════════════════════════════════════════
+SB_SYNC_KEEP = set(n for n in os.getenv("SB_SYNC_KEEP", "ms-monitor").split(",") if n.strip())
+
+class SingboxSyncUser(BaseModel):
+    name:         str = Field(..., pattern=r"[a-zA-Z0-9_\-]{1,64}")
+    uuid:         str = Field(..., min_length=1)
+    hy2_password: str = Field(..., min_length=1)
+
+class SingboxSyncRequest(BaseModel):
+    users: list[SingboxSyncUser]
+    prune: bool = True
+
+@app.post("/singbox/users/sync", status_code=200)
+def singbox_users_sync(req: SingboxSyncRequest, _key: str = Security(verify_api_key)):
+    """全量对账：令各 inbound 的 users 与 desired 一致（keep-list 除外）。只 reload 一次。"""
+    if req.prune and not req.users:
+        raise HTTPException(status_code=400, detail="refusing to prune with empty desired set")
+    desired = {u.name: u for u in req.users}
+    added = updated = removed = 0
+    with _sb_lock:
+        cfg = _sb_load()
+        changed = False
+        for ib in cfg.get("inbounds", []):
+            t = ib.get("type")
+            if t not in ("vless", "trojan", "hysteria2"):
+                continue
+            users = ib.setdefault("users", [])
+            byname = {u.get("name"): u for u in users}
+            for name, u in desired.items():
+                cur = byname.get(name)
+                if t in ("vless", "trojan"):
+                    if cur is None:
+                        users.append({"name": name, "uuid": u.uuid}); added += 1; changed = True
+                    elif cur.get("uuid") != u.uuid:
+                        cur["uuid"] = u.uuid; updated += 1; changed = True
+                else:  # hysteria2
+                    if cur is None:
+                        users.append({"name": name, "password": u.hy2_password}); added += 1; changed = True
+                    elif cur.get("password") != u.hy2_password:
+                        cur["password"] = u.hy2_password; updated += 1; changed = True
+            if req.prune:
+                kept = [u for u in users if (u.get("name") in desired or u.get("name") in SB_SYNC_KEEP)]
+                if len(kept) != len(users):
+                    removed += len(users) - len(kept); ib["users"] = kept; changed = True
+        if changed:
+            _sb_save_reload(cfg)
+    return {"ok": True, "changed": changed, "desired": len(desired),
+            "added": added, "updated": updated, "removed": removed}

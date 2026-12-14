@@ -1,0 +1,10 @@
+[Unit]
+Description=MirrorSpeed node user reconcile timer (every 10min + on boot)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

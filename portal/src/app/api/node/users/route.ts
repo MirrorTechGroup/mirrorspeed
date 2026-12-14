@@ -1,0 +1,61 @@
+import { createAdminClient } from '@/lib/supabase/server'
+import { decryptKey } from '@/lib/clash'
+import { NextRequest, NextResponse } from 'next/server'
+
+export const dynamic = 'force-dynamic'
+export const runtime  = 'nodejs'
+
+// GET /api/node/users
+// 新架构阶段二（见 docs/architecture-control-data-plane.md §5）：
+// 节点 agent 主动出站拉取【本节点全量有效用户】，再本地对账(/singbox/users/sync)。
+// 鉴权：X-API-Secret = 该节点的 vpn_servers.api_secret（节点凭自身密钥识别自己）。
+// 返回：{ users: [{ name:"ms-<deviceId>", uuid, hy2_password }], count }
+//   —— 含监控用户 ms-monitor（若配了 MONITOR_SB_UUID/MONITOR_HY2_PASSWORD）。
+// 说明：这些凭据节点本来就持有（全局模型），导出不比现状多泄露；仍应保证 api_secret 强随机+定期轮换。
+
+export async function GET(req: NextRequest) {
+  const secret = req.headers.get('x-api-secret') || ''
+  if (!secret) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+  const admin = createAdminClient()
+
+  // 凭 api_secret 识别节点
+  const { data: srv } = await (admin.from('vpn_servers') as any)
+    .select('id, display_name, sb_enabled, lifecycle_state')
+    .eq('api_secret', secret)
+    .maybeSingle()
+  if (!srv) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  if (!srv.sb_enabled) return NextResponse.json({ users: [], count: 0, note: 'node not sb_enabled' })
+
+  const users: Array<{ name: string; uuid: string; hy2_password: string }> = []
+
+  // 监控用户（像真实客户端一样常驻，别被对账误删）
+  const MON_UUID = process.env.MONITOR_SB_UUID
+  const MON_HY2  = process.env.MONITOR_HY2_PASSWORD
+  if (MON_UUID && MON_HY2) users.push({ name: 'ms-monitor', uuid: MON_UUID, hy2_password: MON_HY2 })
+
+  // 全量有效设备（活跃 + 有 sb 凭据）。分页读，解密 hy2 密码。
+  const PAGE = 1000
+  for (let offset = 0; ; offset += PAGE) {
+    const { data: rows, error } = await (admin.from('vpn_devices') as any)
+      .select('id, sb_uuid, hy2_password_enc')
+      .eq('is_active', true)
+      .not('sb_uuid', 'is', null)
+      .range(offset, offset + PAGE - 1)
+    if (error) return NextResponse.json({ error: 'db error', detail: error.message }, { status: 500 })
+    const batch = (rows ?? []) as Array<{ id: string; sb_uuid: string | null; hy2_password_enc: string | null }>
+    for (const d of batch) {
+      if (!d.sb_uuid || !d.hy2_password_enc) continue
+      let hy2 = ''
+      try { hy2 = decryptKey(d.hy2_password_enc) } catch { continue }  // 解密失败跳过，不下发坏凭据
+      if (!hy2) continue
+      users.push({ name: `ms-${d.id}`, uuid: d.sb_uuid, hy2_password: hy2 })
+    }
+    if (batch.length < PAGE) break
+  }
+
+  return NextResponse.json(
+    { users, count: users.length, prune: true },
+    { headers: { 'Cache-Control': 'no-store, max-age=0' } },
+  )
+}
