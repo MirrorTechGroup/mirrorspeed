@@ -109,6 +109,8 @@ HY2_OBFS=$(sing-box generate rand --hex 16 2>/dev/null || openssl rand -hex 16)
 # 测试用户(供你先用 sing-box/v2ray 客户端验证；正式按用户发凭证由 vpn-api 负责)
 TEST_UUID=$(sing-box generate uuid)
 TEST_HY2PW=$(sing-box generate rand --base64 12 2>/dev/null || openssl rand -base64 12)
+# clash_api(仅 127.0.0.1)：vpn-api /node/snapshot 据此数实时在线;secret 由 vpn-api 从本配置自取。
+CLASH_SECRET=$(sing-box generate rand --hex 16 2>/dev/null || openssl rand -hex 16)
 
 echo "==> [4/8] 写 sing-box 服务端配置 ${SB_CONF} ..."
 mkdir -p /etc/sing-box
@@ -148,7 +150,10 @@ cat > "${SB_CONF}" <<JSON
       }
     }
   ],
-  "outbounds": [ { "type": "direct", "tag": "direct" } ]
+  "outbounds": [ { "type": "direct", "tag": "direct" } ],
+  "experimental": {
+    "clash_api": { "external_controller": "127.0.0.1:9090", "secret": "${CLASH_SECRET}" }
+  }
 }
 JSON
 sing-box check -c "${SB_CONF}" && echo "    配置校验通过"

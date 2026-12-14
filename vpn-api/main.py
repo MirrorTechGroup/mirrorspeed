@@ -816,3 +816,91 @@ def singbox_users_sync(req: SingboxSyncRequest, _key: str = Security(verify_api_
             _sb_save_reload(cfg)
     return {"ok": True, "changed": changed, "desired": len(desired),
             "added": added, "updated": updated, "removed": removed}
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# 节点快照：主机资源(CPU/内存/磁盘/网卡上下行/负载) + sing-box 在线(clash_api)。
+# 供 Oracle 控制机采集器每 1–2min 拉取、本地存快照(不写 Supabase,省免费额度)。
+# clash_api 的 external_controller/secret 直接从 /etc/sing-box/config.json 读,无需额外配置;
+# 未开 clash_api 的旧节点:singbox.available=false,主机指标照常返回。
+# "24h 活跃"由 Oracle 侧对 online_users 名单滚动累计,节点无需存历史。
+# ══════════════════════════════════════════════════════════════════════════
+def _clash_conf():
+    try:
+        c = (_sb_load().get("experimental", {}) or {}).get("clash_api") or {}
+        ec = c.get("external_controller")
+        return (ec, c.get("secret") or "") if ec else None
+    except Exception:
+        return None
+
+def _singbox_online() -> dict:
+    conf = _clash_conf()
+    if not conf:
+        return {"available": False, "reason": "clash_api not enabled"}
+    ec, secret = conf
+    base = ec if str(ec).startswith("http") else f"http://{ec}"
+    import urllib.request
+    req = urllib.request.Request(base.rstrip("/") + "/connections")
+    if secret:
+        req.add_header("Authorization", f"Bearer {secret}")
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            data = _json.loads(r.read())
+    except Exception as e:
+        return {"available": False, "error": str(e)[:160]}
+    conns = data.get("connections") or []
+    users, ips = set(), set()
+    for c in conns:
+        md = c.get("metadata") or {}
+        if md.get("user"):
+            users.add(md["user"])
+        if md.get("sourceIP"):
+            ips.add(md["sourceIP"])
+    return {
+        "available": True,
+        "online_connections": len(conns),
+        "online_users": len(users),
+        "online_ips": len(ips),
+        "users": sorted(users),                 # 名单给 Oracle 累计 24h 活跃
+        "upload_total": data.get("uploadTotal", 0),
+        "download_total": data.get("downloadTotal", 0),
+    }
+
+def _singbox_user_count() -> int:
+    try:
+        for ib in _sb_load().get("inbounds", []):
+            if ib.get("type") == "vless":
+                return len(ib.get("users", []))
+    except Exception:
+        pass
+    return 0
+
+@app.get("/node/snapshot")
+def node_snapshot(_key: str = Security(verify_api_key)):
+    """主机资源 + sing-box 在线 快照(Oracle 采集器用)。"""
+    try:
+        cpu = psutil.cpu_percent(interval=0.5)
+        vm = psutil.virtual_memory()
+        du = psutil.disk_usage("/")
+        load = psutil.getloadavg()[0]
+        with _bw_lock:
+            tx, rx = _bw_mbps_tx, _bw_mbps_rx
+        host = {
+            "cpu_percent":    round(cpu, 1),
+            "mem_percent":    round(vm.percent, 1),
+            "mem_used_mb":    round(vm.used / 1048576),
+            "mem_total_mb":   round(vm.total / 1048576),
+            "disk_percent":   round(du.percent, 1),
+            "net_tx_mbps":    round(tx, 2),
+            "net_rx_mbps":    round(rx, 2),
+            "load_1m":        round(load, 2),
+            "cpu_count":      psutil.cpu_count() or 1,
+            "uptime_seconds": int(time.time() - psutil.boot_time()),
+        }
+        return {
+            "ts": datetime.utcnow().isoformat() + "Z",
+            "host": host,
+            "singbox": {**_singbox_online(), "total_users": _singbox_user_count()},
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
