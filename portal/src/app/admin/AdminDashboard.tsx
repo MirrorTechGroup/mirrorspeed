@@ -30,12 +30,14 @@ interface Insights {
 }
 // 新架构监控（经 Oracle 控制机）
 interface MonHost { cpu_percent?: number; mem_percent?: number; disk_percent?: number; net_rx_mbps?: number; net_tx_mbps?: number; load_1m?: number }
-interface MonSingbox { available?: boolean; total_users?: number; nonms_users?: number; online_connections?: number; online_users?: number; online_ips?: number }
+interface MonTier { conns?: number; ips?: number }
+interface MonByTier { free?: MonTier; paid?: MonTier; other?: MonTier }
+interface MonSingbox { available?: boolean; total_users?: number; nonms_users?: number; online_connections?: number; online_users?: number; online_ips?: number; online_by_tier?: MonByTier }
 interface MonNode { name: string; ok: boolean; age_sec: number; err?: string; host?: MonHost; singbox?: MonSingbox; user_drift?: number | null }
 interface MonSnapshot {
   generated_at: string; poll_sec: number; nodes: MonNode[]
   users?: { total_devices?: number; free?: number; paid?: number; paid_users?: number; err?: string }
-  totals: { nodes_total: number; nodes_online: number; online_connections: number; active_24h_users_fleet: number; suspect_injection_nodes: number }
+  totals: { nodes_total: number; nodes_online: number; online_connections: number; active_24h_users_fleet: number; suspect_injection_nodes: number; online_by_tier?: MonByTier }
 }
 
 function fmtUptime(s: number): string {
@@ -151,12 +153,13 @@ export default function AdminDashboard() {
           {!mon && !monErr && <div className="text-app-muted text-sm mb-3">监控加载中…</div>}
           {mon && (
             <>
-              <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-6">
+              <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-7">
                 <Stat big label="在线节点" value={`${mon.totals.nodes_online}/${mon.totals.nodes_total}`} accent />
                 <Stat big label="实时连接" value={String(mon.totals.online_connections)} />
+                <Stat big label="在线付费" value={String(mon.totals.online_by_tier?.paid?.ips ?? mon.totals.online_by_tier?.paid?.conns ?? '—')} accent />
+                <Stat big label="在线免费" value={String(mon.totals.online_by_tier?.free?.ips ?? mon.totals.online_by_tier?.free?.conns ?? '—')} />
                 <Stat big label="总设备" value={String(mon.users?.total_devices ?? '—')} />
-                <Stat big label="免费" value={String(mon.users?.free ?? '—')} />
-                <Stat big label="付费" value={String(mon.users?.paid ?? '—')} />
+                <Stat big label="注册付费" value={String(mon.users?.paid ?? '—')} />
                 <Stat big label="白嫖告警" value={String(mon.totals.suspect_injection_nodes)} accent={mon.totals.suspect_injection_nodes > 0} />
               </div>
               <div className="overflow-x-auto rounded-2xl glass-panel ring-1 ring-white/5">
@@ -166,7 +169,7 @@ export default function AdminDashboard() {
                       <th className="px-3 py-2 text-left">节点</th><th className="px-2 py-2">状态</th>
                       <th className="px-2 py-2">CPU%</th><th className="px-2 py-2">内存%</th><th className="px-2 py-2">磁盘%</th>
                       <th className="px-2 py-2">↓Mbps</th><th className="px-2 py-2">↑Mbps</th>
-                      <th className="px-2 py-2">连接</th><th className="px-2 py-2">在线IP</th><th className="px-2 py-2">用户</th><th className="px-2 py-2">白嫖</th>
+                      <th className="px-2 py-2">连接</th><th className="px-2 py-2">在线IP</th><th className="px-2 py-2">在线付/免</th><th className="px-2 py-2">用户</th><th className="px-2 py-2">白嫖</th>
                     </tr>
                   </thead>
                   <tbody className="font-mono text-xs">
@@ -184,6 +187,7 @@ export default function AdminDashboard() {
                           <td className="px-2 py-2 text-center">{h.net_tx_mbps ?? '—'}</td>
                           <td className="px-2 py-2 text-center">{s.online_connections ?? '—'}</td>
                           <td className="px-2 py-2 text-center">{s.online_ips ?? '—'}</td>
+                          <td className="px-2 py-2 text-center"><span className="text-emerald-300">{s.online_by_tier?.paid?.ips ?? 0}</span>/<span className="text-sky-300">{s.online_by_tier?.free?.ips ?? 0}</span></td>
                           <td className="px-2 py-2 text-center">{s.total_users ?? '—'}</td>
                           <td className={`px-2 py-2 text-center ${nonms > 0 ? 'text-red-400 font-bold' : ''}`}>{s.nonms_users ?? '—'}</td>
                         </tr>
@@ -192,7 +196,7 @@ export default function AdminDashboard() {
                   </tbody>
                 </table>
               </div>
-              <p className="mt-2 text-[11px] text-app-muted">在线按 IP/连接计（sing-box 不暴露用户名，精确到用户待 Layer 2）；“白嫖”=非 ms- 注入用户数，&gt;0 需排查。</p>
+              <p className="mt-2 text-[11px] text-app-muted">“在线付/免”按连接出站链(direct-paid/direct-free)分 tier 计在线 IP；跨节点 IP 近似去重。精确到用户名需 v2ray_api(待办)。“白嫖”=非 ms- 注入用户数，&gt;0 需排查。</p>
             </>
           )}
         </section>

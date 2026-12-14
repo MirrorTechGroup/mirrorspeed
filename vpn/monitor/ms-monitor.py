@@ -243,6 +243,7 @@ def _build_snapshot():
     nodes = []
     agg_online_users, agg_active_users = set(), set()
     agg_conns = 0
+    agg_tier = {"free": {"conns": 0, "ips": 0}, "paid": {"conns": 0, "ips": 0}, "other": {"conns": 0, "ips": 0}}
     nodes_online = 0
     with _LOCK:
         users_summary = dict(_USERS.get("summary") or {})
@@ -264,6 +265,11 @@ def _build_snapshot():
             conns = int(sb.get("online_connections") or 0)
             agg_conns += conns
             agg_active_users.update(active_users)
+            obt = sb.get("online_by_tier") or {}
+            for _t in agg_tier:
+                _e = obt.get(_t) or {}
+                agg_tier[_t]["conns"] += int(_e.get("conns") or 0)
+                agg_tier[_t]["ips"] += int(_e.get("ips") or 0)   # 跨节点近似(同用户多节点会重复计)
             # 防白嫖偏差:节点实际 sing-box 用户数 - 应有数。>0 = 有外来注入(bsbb 之流)。
             node_total = sb.get("total_users")
             drift = (node_total - expected) if (node_total is not None and expected is not None) else None
@@ -281,6 +287,7 @@ def _build_snapshot():
                     "online_connections": conns,
                     "online_users": sb.get("online_users"),
                     "online_ips": sb.get("online_ips"),
+                    "online_by_tier": sb.get("online_by_tier"),  # {free/paid/other:{conns,ips}}
                 },
                 "active_24h_users": len(active_users),
                 "expected_users": expected,
@@ -300,6 +307,7 @@ def _build_snapshot():
             "nodes_total": len(nodes),
             "nodes_online": nodes_online,
             "online_connections": agg_conns,
+            "online_by_tier": agg_tier,     # 全队在线按 tier(free/paid/other)拆:conns + ips(近似)
             "active_24h_users_fleet": len(agg_active_users),
             "suspect_injection_nodes": sum(1 for n in nodes if ((n.get("singbox") or {}).get("nonms_users") or 0) > 0),
         },

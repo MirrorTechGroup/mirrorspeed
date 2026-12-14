@@ -902,17 +902,29 @@ def _singbox_online() -> dict:
         return {"available": False, "error": str(e)[:160]}
     conns = data.get("connections") or []
     users, ips = set(), set()
+    # Layer 2: 按 tier 拆在线。连接的 outbound chain 带 direct-free/direct-paid(由分级限速 route 打标),
+    # 据此把【在线连接/在线IP】拆成 free/paid/other(节点自身+exempt+未路由)。clash 不给用户名,
+    # 故按 tier 统计(名单维度=非 ms- 注入由 nonms_users 另行告警;精确到用户名需 v2ray_api gRPC,待办)。
+    t_conns = {"free": 0, "paid": 0, "other": 0}
+    t_ips = {"free": set(), "paid": set(), "other": set()}
     for c in conns:
         md = c.get("metadata") or {}
         if md.get("user"):
             users.add(md["user"])
-        if md.get("sourceIP"):
-            ips.add(md["sourceIP"])
+        ip = md.get("sourceIP")
+        if ip:
+            ips.add(ip)
+        chains = c.get("chains") or []
+        tier = "free" if "direct-free" in chains else "paid" if "direct-paid" in chains else "other"
+        t_conns[tier] += 1
+        if ip:
+            t_ips[tier].add(ip)
     return {
         "available": True,
         "online_connections": len(conns),
         "online_users": len(users),
         "online_ips": len(ips),
+        "online_by_tier": {k: {"conns": t_conns[k], "ips": len(t_ips[k])} for k in t_conns},
         "users": sorted(users),                 # 名单给 Oracle 累计 24h 活跃
         "upload_total": data.get("uploadTotal", 0),
         "download_total": data.get("downloadTotal", 0),
