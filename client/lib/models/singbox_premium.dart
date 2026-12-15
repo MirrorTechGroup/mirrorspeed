@@ -74,7 +74,8 @@ class Hysteria2Params {
     );
   }
 
-  Map<String, dynamic> outbound(String password) => {
+  /// [allowBrutal] = 本地「加速优化·Brutal」开关；关则不下发带宽(退回自适应 CC)。
+  Map<String, dynamic> outbound(String password, {bool allowBrutal = true}) => {
     'type': 'hysteria2',
     'server': server,
     'server_port': port,
@@ -83,9 +84,9 @@ class Hysteria2Params {
     'password': password,
     if (obfsPassword != null && obfsPassword!.isNotEmpty)
       'obfs': {'type': 'salamander', 'password': obfsPassword},
-    // 带宽二者需同时 >0 才有意义（hysteria2 只在两侧都给时启用固定速率 CC）。
-    if (upMbps != null && upMbps! > 0) 'up_mbps': upMbps,
-    if (downMbps != null && downMbps! > 0) 'down_mbps': downMbps,
+    // 带宽二者需同时 >0 才有意义（hysteria2 只在两侧都给时启用固定速率 CC）；本地开关可关。
+    if (allowBrutal && upMbps != null && upMbps! > 0) 'up_mbps': upMbps,
+    if (allowBrutal && downMbps != null && downMbps! > 0) 'down_mbps': downMbps,
     'tls': {'enabled': true, 'server_name': server, 'insecure': true},
   };
 }
@@ -128,13 +129,14 @@ class MuxParams {
     );
   }
 
-  Map<String, dynamic> toOutbound() => {
+  /// [allowBrutal] = 本地「加速优化·Brutal」开关；关则只保留多路复用、去掉 brutal 子项。
+  Map<String, dynamic> toOutbound({bool allowBrutal = true}) => {
     'enabled': true,
     'protocol': protocol,
     'max_connections': maxConnections,
     'min_streams': minStreams,
     'padding': padding,
-    if (brutalUpMbps != null && brutalUpMbps! > 0 &&
+    if (allowBrutal && brutalUpMbps != null && brutalUpMbps! > 0 &&
         brutalDownMbps != null && brutalDownMbps! > 0)
       'brutal': {'enabled': true, 'up_mbps': brutalUpMbps, 'down_mbps': brutalDownMbps},
   };
@@ -173,25 +175,30 @@ class RealityParams {
     );
   }
 
-  Map<String, dynamic> outbound(String uuid) => {
-    'type': 'vless',
-    'server': server,
-    'server_port': port,
-    'uuid': uuid,
-    // mux 与 xtls flow 互斥：启用 mux 时不能带 flow（sing-box 要求），故仅无 mux 时下发 flow。
-    if (flow != null && mux == null) 'flow': flow,
-    'tls': {
-      'enabled': true,
-      'server_name': sni,
-      'utls': {'enabled': true, 'fingerprint': 'chrome'},
-      'reality': {
+  /// [allowMux]/[allowBrutal] = 本地「加速优化」开关。allowMux 关则完全不复用（退回每连接独立
+  /// TCP + 恢复 xtls flow）；allowMux 开但 allowBrutal 关则只复用、不带 brutal。
+  Map<String, dynamic> outbound(String uuid, {bool allowMux = true, bool allowBrutal = true}) {
+    final useMux = allowMux && mux != null;
+    return {
+      'type': 'vless',
+      'server': server,
+      'server_port': port,
+      'uuid': uuid,
+      // mux 与 xtls flow 互斥：启用 mux 时不能带 flow（sing-box 要求），故仅无 mux 时下发 flow。
+      if (flow != null && !useMux) 'flow': flow,
+      'tls': {
         'enabled': true,
-        'public_key': publicKey,
-        if (shortId.isNotEmpty) 'short_id': shortId,
+        'server_name': sni,
+        'utls': {'enabled': true, 'fingerprint': 'chrome'},
+        'reality': {
+          'enabled': true,
+          'public_key': publicKey,
+          if (shortId.isNotEmpty) 'short_id': shortId,
+        },
       },
-    },
-    if (mux != null) 'multiplex': mux!.toOutbound(),
-  };
+      if (useMux) 'multiplex': mux!.toOutbound(allowBrutal: allowBrutal),
+    };
+  }
 }
 
 /// 超级层：VLESS + WS + TLS，经 Cloudflare。阶段 2 才会下发。

@@ -13,6 +13,7 @@ import '../vpn/proxy_core_engine.dart';
 import '../vpn/singbox_config.dart';
 import '../utils/rule_set_assets.dart';
 import '../utils/dns_region.dart';
+import '../utils/accel_store.dart';
 import '../models/server_config.dart';
 import '../models/free_node.dart';
 import '../models/singbox_premium.dart';
@@ -488,8 +489,14 @@ class VpnProvider extends ChangeNotifier {
   ///
   /// 端口跳跃不在这里算 —— 范围由后端放在 hysteria2.ports 里，交给 sing-box 原生
   /// 完成（见 docs/singbox-migration.md §9）。
+  // 「加速优化」本地开关的本次连接快照（默认开）。在此刷新，供同步的 _pickSingboxOutbound 读取。
+  bool _accelMux = true;
+  bool _accelBrutal = true;
+
   Future<void> _connectViaSingbox(ServerConfig server, SingboxPremium sb) async {
     final myEpoch = ++_connectEpoch;   // 本次尝试的世代号，供连通性验证/降级循环识别是否被取代
+    _accelMux    = await AccelStore.mux();
+    _accelBrutal = await AccelStore.brutal();
     final outbound = _pickSingboxOutbound(sb);
     if (outbound == null) {
       _error = '该节点暂不支持当前连接模式';
@@ -712,8 +719,8 @@ class VpnProvider extends ChangeNotifier {
   /// 按用户选择的连接模式挑一层协议；该层未下发则按 快速→强力→超级 顺序降级，
   /// 保证"后端只开通了部分协议"时仍能连上。
   Map<String, dynamic>? _pickSingboxOutbound(SingboxPremium sb) {
-    final hy2     = sb.hysteria2?.outbound(sb.hy2Password);
-    final reality = sb.reality?.outbound(sb.uuid);
+    final hy2     = sb.hysteria2?.outbound(sb.hy2Password, allowBrutal: _accelBrutal);
+    final reality = sb.reality?.outbound(sb.uuid, allowMux: _accelMux, allowBrutal: _accelBrutal);
     final ws      = sb.ws?.outbound(sb.uuid);
     // 降级进行中：强制用指定的协议层（不再按 _connMode 回退，避免又挑回 hy2）。
     if (_forcedLayer != null) {

@@ -9,6 +9,7 @@ import 'invite_screen.dart';
 import 'app_proxy_screen.dart';
 import '../services/app_proxy_store.dart';
 import '../utils/dns_region.dart';
+import '../utils/accel_store.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -29,6 +30,19 @@ class SettingsScreen extends StatelessWidget {
             _row(tr('断网保护', 'Kill switch'), 'ON', locked: true, hint: tr('断线时阻断流量，防止泄露', 'Blocks traffic if VPN drops')),
             _row(tr('加密', 'Encryption'), 'ChaCha20', locked: true),
             _row(tr('流量混淆', 'Obfuscation'), tr('已开启', 'Enabled'), locked: true),
+          ]),
+          _group(tr('加速优化', 'Acceleration'), [
+            AccelSwitchRow(
+              label: tr('连接多路复用', 'Connection multiplexing'),
+              hint:  tr('多条流复用少量连接，降握手暴露与重连开销（smux）', 'Multiplex streams over fewer connections'),
+              load:  AccelStore.mux, save: AccelStore.setMux,
+            ),
+            AccelSwitchRow(
+              label: tr('抗丢包加速', 'Loss-resistant boost'),
+              hint:  tr('固定速率发包、无视丢包，治被封线路的限速（Brutal）', 'Fixed-rate congestion control (Brutal)'),
+              load:  AccelStore.brutal, save: AccelStore.setBrutal,
+              last:  true,
+            ),
           ]),
           if (AppProxyStore.supported)
             _group(tr('智能模式', 'Smart mode'), [
@@ -167,5 +181,51 @@ class _DnsRegionRowState extends State<DnsRegionRow> {
         Icon(Icons.chevron_right_rounded, size: 18, color: msNow.textSecondary.withOpacity(0.35)),
       ]),
     ),
+  );
+}
+
+/// 「加速优化」下的单个开关项。默认开（= 允许服务端下发时生效）；关掉本地强制禁用该项。
+/// 改动重连后生效。每新增一项优化就在设置页加一个 AccelSwitchRow + AccelStore 的一对 get/set。
+class AccelSwitchRow extends StatefulWidget {
+  final String label;
+  final String hint;
+  final Future<bool> Function() load;
+  final Future<void> Function(bool) save;
+  final bool last;   // 末行不画下分隔线
+  const AccelSwitchRow({super.key, required this.label, required this.hint,
+    required this.load, required this.save, this.last = false});
+  @override
+  State<AccelSwitchRow> createState() => _AccelSwitchRowState();
+}
+
+class _AccelSwitchRowState extends State<AccelSwitchRow> {
+  bool _v = true;
+  @override
+  void initState() { super.initState(); _init(); }
+  Future<void> _init() async {
+    final v = await widget.load();
+    if (mounted) setState(() => _v = v);
+  }
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+    decoration: BoxDecoration(border: widget.last ? null
+        : Border(bottom: BorderSide(color: msNow.textSecondary.withOpacity(0.04)))),
+    child: Row(children: [
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(widget.label, style: const TextStyle(fontSize: 14)),
+        Padding(padding: const EdgeInsets.only(top: 2),
+          child: Text(widget.hint, style: TextStyle(fontSize: 11, color: msNow.textSecondary.withOpacity(0.4)))),
+      ])),
+      Switch.adaptive(
+        value: _v,
+        activeColor: msNow.accentOn,
+        onChanged: (nv) async {
+          setState(() => _v = nv);
+          await widget.save(nv);
+        },
+      ),
+    ]),
   );
 }
