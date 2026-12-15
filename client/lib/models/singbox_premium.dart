@@ -51,8 +51,13 @@ class Hysteria2Params {
   final int     port;        // 服务端实际监听端口
   final String? ports;       // 可空；跳跃范围，如 "30000-49999"
   final String? obfsPassword;
+  // Hysteria2 原生带宽（= Brutal 式拥塞控制：按固定速率发包、无视丢包，专治 GFW 丢包限速）。
+  // 服务端下发才启用，默认不设（走 BBR 自适应）。按 tier 下发（免费小、付费大）。见 [[project_gfw_sni_block_reality]]。
+  final int? upMbps;
+  final int? downMbps;
 
-  const Hysteria2Params({required this.server, required this.port, this.ports, this.obfsPassword});
+  const Hysteria2Params({required this.server, required this.port, this.ports, this.obfsPassword,
+    this.upMbps, this.downMbps});
 
   static Hysteria2Params? fromJson(Map<String, dynamic>? j) {
     if (j == null) return null;
@@ -64,6 +69,8 @@ class Hysteria2Params {
       port: port,
       ports: (j['ports'] as String?)?.trim().isEmpty ?? true ? null : (j['ports'] as String).trim(),
       obfsPassword: j['obfs_password'] as String?,
+      upMbps:   (j['up_mbps']   as num?)?.toInt(),
+      downMbps: (j['down_mbps'] as num?)?.toInt(),
     );
   }
 
@@ -76,7 +83,60 @@ class Hysteria2Params {
     'password': password,
     if (obfsPassword != null && obfsPassword!.isNotEmpty)
       'obfs': {'type': 'salamander', 'password': obfsPassword},
+    // 带宽二者需同时 >0 才有意义（hysteria2 只在两侧都给时启用固定速率 CC）。
+    if (upMbps != null && upMbps! > 0) 'up_mbps': upMbps,
+    if (downMbps != null && downMbps! > 0) 'down_mbps': downMbps,
     'tls': {'enabled': true, 'server_name': server, 'insecure': true},
+  };
+}
+
+/// 连接多路复用（smux/yamux/h2mux）+ 可选 Brutal 拥塞控制。
+/// 服务端下发 `multiplex` 块才启用，默认不启用（保持每连接独立 TCP，= 现状）。
+/// 作用：① mux 把多条流复用进少量 TCP → 减少新建连接/握手指纹暴露与重连开销；
+/// ② brutal 固定速率发包、无视丢包 → 专治 GFW 对标记 IP 的大比例丢包限速（见 [[project_gfw_sni_block_reality]]）。
+/// ⚠️ 服务端入站必须对开相同 multiplex(+brutal) 才生效；brutal 估错速率会伤带宽，按 tier 下发并灰度。
+class MuxParams {
+  final String protocol;    // smux | yamux | h2mux
+  final int    maxConnections;
+  final int    minStreams;
+  final bool   padding;
+  final int?   brutalUpMbps;
+  final int?   brutalDownMbps;
+
+  const MuxParams({
+    required this.protocol,
+    this.maxConnections = 4,
+    this.minStreams = 4,
+    this.padding = false,
+    this.brutalUpMbps,
+    this.brutalDownMbps,
+  });
+
+  static MuxParams? fromJson(Map<String, dynamic>? j) {
+    if (j == null) return null;
+    // 显式 enabled:false → 不启用；protocol 缺失也当未启用。
+    if (j['enabled'] == false) return null;
+    final proto = (j['protocol'] as String?)?.trim();
+    if (proto == null || proto.isEmpty) return null;
+    return MuxParams(
+      protocol: proto,
+      maxConnections: (j['max_connections'] as num?)?.toInt() ?? 4,
+      minStreams:     (j['min_streams']     as num?)?.toInt() ?? 4,
+      padding:        j['padding'] as bool? ?? false,
+      brutalUpMbps:   (j['brutal_up_mbps']   as num?)?.toInt(),
+      brutalDownMbps: (j['brutal_down_mbps'] as num?)?.toInt(),
+    );
+  }
+
+  Map<String, dynamic> toOutbound() => {
+    'enabled': true,
+    'protocol': protocol,
+    'max_connections': maxConnections,
+    'min_streams': minStreams,
+    'padding': padding,
+    if (brutalUpMbps != null && brutalUpMbps! > 0 &&
+        brutalDownMbps != null && brutalDownMbps! > 0)
+      'brutal': {'enabled': true, 'up_mbps': brutalUpMbps, 'down_mbps': brutalDownMbps},
   };
 }
 
@@ -88,10 +148,12 @@ class RealityParams {
   final String  shortId;
   final String  sni;
   final String? flow;
+  final MuxParams? mux;   // 服务端下发 multiplex 块才启用，默认 null = 不复用
 
   const RealityParams({
     required this.server, required this.port,
     required this.publicKey, required this.shortId, required this.sni, this.flow,
+    this.mux,
   });
 
   static RealityParams? fromJson(Map<String, dynamic>? j) {
@@ -107,6 +169,7 @@ class RealityParams {
       shortId: j['short_id'] as String? ?? '',
       sni: sni,
       flow: (j['flow'] as String?)?.trim().isEmpty ?? true ? null : (j['flow'] as String).trim(),
+      mux: MuxParams.fromJson(j['multiplex'] as Map<String, dynamic>?),
     );
   }
 
@@ -115,7 +178,8 @@ class RealityParams {
     'server': server,
     'server_port': port,
     'uuid': uuid,
-    if (flow != null) 'flow': flow,
+    // mux 与 xtls flow 互斥：启用 mux 时不能带 flow（sing-box 要求），故仅无 mux 时下发 flow。
+    if (flow != null && mux == null) 'flow': flow,
     'tls': {
       'enabled': true,
       'server_name': sni,
@@ -126,6 +190,7 @@ class RealityParams {
         if (shortId.isNotEmpty) 'short_id': shortId,
       },
     },
+    if (mux != null) 'multiplex': mux!.toOutbound(),
   };
 }
 
