@@ -82,14 +82,21 @@ setup-node.sh  --mode fresh|existing  [--country DE --name FRA01 ...]
 
 ## 4. 开放决策（请审阅时拍板）
 
-1. **`11-sync-servers` 去留**：它每 2min 节点直写 `vpn_servers.status`（公开列表 `/api/servers` 要用）。Oracle 采集器已有全部指标。
-   - **建议**：节点停止直写 Supabase；由 **Oracle 采集器**把 status/负载**反向写回** Supabase（或 portal 读 Oracle）。彻底去掉节点→Supabase 直连，省额度 + 收口。→ 退役 11。
+1. **`11-sync-servers` 去留**：**高风险、且现在低收益 → 建议保持现状,暂不退役。**
+   - **关键纠偏**:`ms-sync-servers` **已不在节点/Vercel 跑,早迁到 Oracle 控制机了**(见 [[project_oracle_bastion]])。所以"去掉节点→Supabase 直连、省额度"这个收益**基本已达成**;退役 11 剩下的只是"把 Oracle 上 ms-sync-servers + ms-monitor 两个服务合一",省点重复探活,价值不大。
+   - **为什么高风险(牵一发动全身)**:
+     1. `vpn_servers.status` / `node_health_state` 是 **`/api/servers`(公开列表)+ `/api/mobile/configs`(客户端选路)唯一写入者**,写错 → 全体用户立刻拿到过期上下线、连到死节点或好节点被隐藏。blast radius=全量,且不 fail-open。
+     2. 它驱动 **CN 可见性过滤**(consecutive_fail→对 CN 用户隐藏),口径一变可能放出被封节点或藏掉可用节点。
+     3. 它不只写指标,还做**业务副作用**:同步当日流量 + **暂停/恢复超额免费用户**(持 service_role)。采集器现在只读只聚合;退役 11 = 要把这些逻辑等价迁过去,迁漏一条(尤其配额暂停)就回到白嫖/超用。
+     4. 要让采集器写库 = 再给一台机 **service_role 写权限**,与"收口、减少持 service_role 机器"方向相反(DE01 还握 service_role 待删都算风险)。
+     5. 两套探活口径不同(11 探 /stats /health /peers;ms-monitor 探 /node/snapshot 的 clash_api),直接切 health 判定标准变,易大面积误判上下线。
+   - **结论**:要做也得拆小步 + 可回滚 + 你在场,别一次性退役。鉴于收益已不大,**建议直接保持现状**。
 2. **上行限速**：当前只限下行（用户感知速度）。是否也限上行（eth0 egress 按 mark）？**建议**：暂不，下行足够区分体验。
 3. **:8443 收口**（#1-C）：锁成仅 Oracle 可达需要先做 #1-B（Vercel→Oracle 中转，否则断 Vercel 直连）。脚本里留**开关**，默认关，B 做完再开。
 4. **hy2 跳变段统一**：标准段定为 `50000-60000`。**✅ 已全量统一(2026-12-15)**：us02 从 `30000-49999` 对齐——改 `/etc/sing-box/nftables.nft` 的 redirect 段 + 改 DB `hy2_hop_min/max`，8 台全 `50000-60000`。(08 的 AWG 时间派生跳变已判遗留弃用。)
    - **坑(待在 setup-node.sh 修)**:`ms-singbox-nft.service` 的 `nft -f /etc/sing-box/nftables.nft` **不 flush**,单独 `systemctl restart ms-singbox-nft` 会**重复添加** redirect 规则。平时靠 nftables.service 的 `flush ruleset` 兜底才不重复;但单独重启本 unit 会累加。**修法**:nftables.nft 开头加 `table inet ms_singbox {}` + `delete table inet ms_singbox`(预建空表再删,保证 delete 不报错)使 `nft -f` 幂等。
-5. **AWG 彻底移除(含端口跳变残骸)**：存量节点上的 awg0 / 09-ratelimit / **AWG 端口跳变 DNAT** 残骸是否在 existing 模式里**主动清理**？实测 DE02 仍挂着老的 `udp dport 37459/45543/... redirect to :51820`(08/awg-port-rotate 的死规则)。**建议**:清理(停 awg、删 tc、删这些 DNAT、留 nft 基础 + hy2 的 50000-60000 redirect)，避免混淆。
-6. **客户端 AWG 死代码退役**：`client/lib/services/port_hopping.dart`(AWG HMAC 时间派生端口,配 `awg-port-rotate.sh`+`/etc/wireguard/.port-secret`)在纯 sing-box 下已不用；hy2 跳变走 `singbox_premium.dart` 的 `server_ports`。**建议**:随 AWG 一起删(确认无引用后)。
+5. **AWG 彻底移除(含端口跳变残骸)**：~~是否在 existing 模式里主动清理~~ → **✅ 已决策:不清理,保留现状(2026-12-15,lonzo)**。DE02 等机上的 awg0 / 09-ratelimit / AWG 端口跳变 DNAT(`→:51820`)残骸留着无害,`setup-node.sh` 不主动清。
+6. **客户端 AWG 死代码退役**：~~随 AWG 删 `port_hopping.dart`~~ → **✅ 已决策:不删,保留(2026-12-15,lonzo)**。`client/lib/services/port_hopping.dart` 继续留在 repo(hy2 跳变走 `singbox_premium.dart` 的 `server_ports`,它只是不被调用)。
 
 ---
 
