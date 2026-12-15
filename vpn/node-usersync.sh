@@ -28,7 +28,8 @@ fetched=0; SRC=""; CNT=0; NEWETAG=""
 IFS=',' read -ra URLS <<< "$UPSTREAMS"
 for U in "${URLS[@]}"; do
   [ -n "$U" ] || continue
-  args=(-sS --max-time 30 -o "$TMP" -D "$HDR" -w '%{http_code}'
+  # --connect-timeout 6:某条 A 记录(中转机)死了时快速跳到下一条 IP / 下一个上游,不白等
+  args=(-sS --connect-timeout 6 --max-time 30 -o "$TMP" -D "$HDR" -w '%{http_code}'
         -H "X-API-Secret: $VPN_API_SECRET")
   [ -n "$PREV_ETAG" ] && args+=(-H "If-None-Match: \"$PREV_ETAG\"")
   code="$(curl "${args[@]}" "$U" 2>/dev/null || echo 000)"
