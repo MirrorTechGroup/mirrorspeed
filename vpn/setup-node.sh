@@ -7,6 +7,19 @@
 #
 # 架构见 docs/architecture-control-data-plane.md 与 docs/node-setup-convergence.md。
 #
+# ┌─ 前置条件（fresh 模式开跑前必须满足，否则多半卡在 certbot）───────────────┐
+# │ 1. DNS A 记录已生效：--domain 指向本机公网 IP。certbot standalone 用 http-01  │
+# │    验证，DNS 未指向本机会签发失败。脚本会探测，不符【只告警不拦】。          │
+# │ 2. 全新 Ubuntu/Debian，root；:80 与 :443 空闲（纯净机默认就空；certbot 用     │
+# │    :80，sing-box reality 占 :443）。残留 nginx/AWG/占用 443 会冲突。          │
+# │ 3. 能出站访问 Supabase/Oracle(cms.mirrorspeed.com)/sing-box.app（装包+对账）。│
+# │ 4. 仓库克隆到 /opt/mirrorspeed（ms-usersync/bandwidth 单元按此路径写死）。     │
+# │ 关于 :8443：默认 --lockdown on → 入站只放 Oracle(141.147.9.60)+本机。注册到   │
+# │    DB 后 Vercel 经 Oracle 中转下发(#4)，无需公网直连；SSH 在 :22 不受影响。    │
+# │ 跑完：把打印的 INSERT SQL 贴到 Supabase 执行 → 本机 systemctl start           │
+# │    ms-usersync.service 做首轮对账（注册前上游不认本节点密钥，首轮失败正常）。 │
+# └──────────────────────────────────────────────────────────────────────────┘
+#
 # 用法（root）：仓库需克隆到 /opt/mirrorspeed（单元文件按此路径写死）：
 #   git clone <repo> /opt/mirrorspeed
 #   # 全新装机：
@@ -112,6 +125,12 @@ if [[ "$MODE" == "fresh" ]]; then
   else
     info "DNS OK：$DOMAIN → $SERVER_IP"
   fi
+  # :80/:443 占用探测（前置条件 2）——残留 nginx/其他占用会与 certbot(:80)/reality(:443) 冲突
+  for p in 80 443; do
+    if ss -tlnp 2>/dev/null | grep -q ":${p} "; then
+      warn "端口 ${p} 已被占用（$(ss -tlnp 2>/dev/null | grep ":${p} " | grep -oE 'users:\(\("[^"]+' | head -1 | sed 's/.*"//'))：certbot(:80)/reality(:443) 可能冲突，确认是纯净机。"
+    fi
+  done
 fi
 
 # existing 模式：域名可从现有证书/配置推断
