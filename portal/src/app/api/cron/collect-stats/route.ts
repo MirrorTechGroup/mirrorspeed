@@ -106,6 +106,52 @@ async function collect(req: NextRequest) {
   // 只保留 90 天
   await admin.from('usage_snapshots').delete().lt('captured_at', new Date(now.getTime() - 90 * 86400_000).toISOString())
 
+  // ── 加权健康分(境内视角) → 回写 vpn_servers.load_percent，驱动 App 5 级忙闲色 ───────
+  // 口径A「中国实测为主」：扫描探针(node_health_checks)延迟/丢包/可用性权重 0.6，服务器资源 0.4。
+  // 省 Supabase：仅 1 次探针读 + 每(可达)节点 1 次轻量 update（~10 台/15min，可忽略）。
+  // 海外用户的 ×0.8 系数在 App 渲染时按所在地施加，这里只存境内 0-100 基准分。
+  try {
+    const scanSince = new Date(now.getTime() - 60 * 60_000).toISOString()
+    const { data: checks } = await admin
+      .from('node_health_checks')
+      .select('server_id, alive, latency_ms, loss_pct')
+      .gte('checked_at', scanSince)
+    // 每节点聚合最近 1h 探针：alive=任一协议通；lat=通的里取最小；loss=平均
+    const scan = new Map<string, { alive: boolean; lat: number | null; loss: number | null }>()
+    for (const c of checks ?? []) {
+      const s = scan.get(c.server_id) ?? { alive: false, lat: null, loss: null }
+      if (c.alive) {
+        s.alive = true
+        if (c.latency_ms != null) s.lat = s.lat == null ? Number(c.latency_ms) : Math.min(s.lat, Number(c.latency_ms))
+      }
+      if (c.loss_pct != null) s.loss = s.loss == null ? Number(c.loss_pct) : (s.loss + Number(c.loss_pct)) / 2
+      scan.set(c.server_id, s)
+    }
+    const clamp = (x: number) => Math.max(0, Math.min(100, x))
+    const ONLINE_CAP = 150 // 在线人数软上限，用于把在线数归一到 0-100
+    await Promise.all(rows.filter((r: any) => r.reachable).map((r: any) => {
+      const R = 0.5 * clamp(Number(r.cpu_percent ?? 0))
+              + 0.3 * clamp(Number(r.mem_percent ?? 0))
+              + 0.2 * clamp((r.online_total / ONLINE_CAP) * 100)
+      const sc = scan.get(r.server_id)
+      let load: number
+      if (sc) {
+        const Q = !sc.alive ? 100
+          : clamp(0.65 * clamp(((sc.lat ?? 0) / 350) * 100) + 0.35 * clamp(((sc.loss ?? 0) / 20) * 100))
+        load = Math.round(clamp(0.6 * Q + 0.4 * R)) // 口径A：中国实测为主
+      } else {
+        load = Math.round(clamp(R))                 // 无境内探针数据 → 退化为纯资源
+      }
+      const bw = Math.round((Number(r.bw_rx_mbps ?? 0) + Number(r.bw_tx_mbps ?? 0)))
+      return admin.from('vpn_servers').update({
+        load_percent: load,
+        cpu_percent: r.cpu_percent,
+        mem_percent: r.mem_percent,
+        bandwidth_mbps: bw,
+      }).eq('id', r.server_id)
+    }))
+  } catch { /* 评分失败不影响采集主流程 */ }
+
   return NextResponse.json({
     ok: true, captured_at, bucket, window_min: windowMin,
     nodes: rows.length, reachable: rows.filter(r => r.reachable).length,
