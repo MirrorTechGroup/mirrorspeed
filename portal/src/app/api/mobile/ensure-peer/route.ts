@@ -9,6 +9,46 @@ import { NextRequest, NextResponse } from 'next/server'
 // 按需在目标服务器上添加该设备的 peer（不预建、不生成密钥）。
 // 客户端连接某节点前调用（单台）；打开节点列表时批量预热（全部）。幂等。
 
+const RELAY_BASE  = process.env.MONITOR_URL || ''        // Oracle 收集器基址,如 https://cms.mirrorspeed.com
+const RELAY_TOKEN = process.env.MONITOR_READ_TOKEN || ''
+
+// 节点下发优先【经 Oracle 中转】(固定出口 IP → 便于把节点 :8443 收口到只放 Oracle,消除
+// 公网共享密钥面,见 project_us02_secret_leak / #1-C)。Oracle 不可达时回退直连节点,保证
+// 过渡期开通不中断。返回 {ok, detail?}。
+async function ensureOnNode(
+  srv: { id: string; api_url: string; api_secret: string | null },
+  path: '/singbox/user/ensure' | '/peers/ensure',
+  payload: Record<string, unknown>,
+): Promise<{ ok: boolean; detail?: string }> {
+  if (RELAY_BASE && RELAY_TOKEN) {
+    try {
+      const r = await fetch(`${RELAY_BASE.replace(/\/$/, '')}/node/relay`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${RELAY_TOKEN}` },
+        body: JSON.stringify({ server_id: srv.id, path, payload }),
+        signal: AbortSignal.timeout(12000),
+      })
+      if (r.ok) return { ok: true }
+      // Oracle 可达但节点返回错误 → 不回退直连(直连同样会失败),如实报
+      const t = await r.text().catch(() => '')
+      return { ok: false, detail: `relay ${r.status}: ${t.slice(0, 120)}` }
+    } catch { /* Oracle 不可达 → 回退直连 */ }
+  }
+  if (!srv.api_url || !srv.api_secret) return { ok: false, detail: 'no api' }
+  try {
+    const r = await fetch(`${srv.api_url}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-API-Secret': srv.api_secret },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(8000),
+    })
+    if (!r.ok) { const t = await r.text(); return { ok: false, detail: `direct ${r.status}: ${t.slice(0, 100)}` } }
+    return { ok: true }
+  } catch (e: any) {
+    return { ok: false, detail: `direct ${String(e?.message ?? e)}` }
+  }
+}
+
 export async function POST(req: NextRequest) {
   const user = await getAuthUser(req)
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
@@ -60,44 +100,23 @@ export async function POST(req: NextRequest) {
       if (!srv.api_url || !srv.api_secret) {
         results.push({ device_id: dev.id, server_id: srv.id, ok: false, detail: 'no api' }); return
       }
-      const headers = { 'Content-Type': 'application/json', 'X-API-Secret': srv.api_secret }
-
-      // 1a) AWG：awg set 该公钥(存量节点；纯 sing-box 节点 awg_enabled=false 跳过)。
-      // singbox_only=true(新版纯 sing-box 客户端)时也跳过：新客户端不用 AWG，避免每次连接
-      // 白等这 8s(存量节点 AWG /peers/ensure 往返常达 ~8s)。老 AWG 客户端不带此标记，照常。
+      // 节点下发优先经 Oracle 中转(见 ensureOnNode),Oracle 不可达回退直连。
+      // 1a) AWG(存量节点；纯 sing-box awg_enabled=false 跳过；singbox_only 新客户端也跳过,免等 ~8s)。
       if (srv.awg_enabled !== false && !body.singbox_only) {
-        try {
-          const resp = await fetch(`${srv.api_url}/peers/ensure`, {
-            method: 'POST', headers,
-            body: JSON.stringify({ public_key: crypto.publicKey, vpn_ip: ipNoMask, peer_name: `ms-${dev.id}` }),
-            signal: AbortSignal.timeout(8000),
-          })
-          if (!resp.ok) {
-            const t = await resp.text()
-            results.push({ device_id: dev.id, server_id: srv.id, ok: false, detail: `awg ${resp.status}: ${t.slice(0,100)}` })
-            return
-          }
-        } catch (e: any) {
-          results.push({ device_id: dev.id, server_id: srv.id, ok: false, detail: `awg ${String(e?.message ?? e)}` })
+        const r = await ensureOnNode(srv, '/peers/ensure',
+          { public_key: crypto.publicKey, vpn_ip: ipNoMask, peer_name: `ms-${dev.id}` })
+        if (!r.ok) {
+          results.push({ device_id: dev.id, server_id: srv.id, ok: false, detail: `awg ${r.detail}` })
           return
         }
       }
 
       // 1b) sing-box：按用户发 UUID/hy2 密码(sb_enabled 节点)
       if (srv.sb_enabled) {
-        try {
-          const resp = await fetch(`${srv.api_url}/singbox/user/ensure`, {
-            method: 'POST', headers,
-            body: JSON.stringify({ name: `ms-${dev.id}`, uuid: crypto.sbUuid, hy2_password: crypto.hy2Password }),
-            signal: AbortSignal.timeout(8000),
-          })
-          if (!resp.ok) {
-            const t = await resp.text()
-            results.push({ device_id: dev.id, server_id: srv.id, ok: false, detail: `sb ${resp.status}: ${t.slice(0,100)}` })
-            return
-          }
-        } catch (e: any) {
-          results.push({ device_id: dev.id, server_id: srv.id, ok: false, detail: `sb ${String(e?.message ?? e)}` })
+        const r = await ensureOnNode(srv, '/singbox/user/ensure',
+          { name: `ms-${dev.id}`, uuid: crypto.sbUuid, hy2_password: crypto.hy2Password })
+        if (!r.ok) {
+          results.push({ device_id: dev.id, server_id: srv.id, ok: false, detail: `sb ${r.detail}` })
           return
         }
       }

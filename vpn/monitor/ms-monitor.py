@@ -25,6 +25,7 @@ import ssl
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -106,7 +107,7 @@ def _refresh_servers():
     global _SERVERS, _SERVERS_TS
     rows = _supabase_get(
         "vpn_servers?is_active=eq.true&sb_enabled=eq.true"
-        "&select=name,api_url,api_secret,lifecycle_state"
+        "&select=id,name,api_url,api_secret,lifecycle_state"
     ) or []
     _SERVERS = [r for r in rows if r.get("api_url") and r.get("api_secret")]
     _SERVERS_TS = time.time()
@@ -193,6 +194,35 @@ def _refresh_userlist():
             _USERLIST["err"] = str(e)[:200]
         _USERLIST_TS = time.time()
         print(f"[monitor] refresh_userlist error: {e}", file=sys.stderr)
+
+
+# Oracle 当控制面中转:Vercel 把"给某节点下发用户"的 POST 发到这里,Oracle 用自己缓存的
+# 节点 api_secret 转发到节点 :8443。这样节点 :8443 只需对 Oracle 固定 IP 开放(#1-C 收口),
+# 不再暴露公网共享密钥给动态 Vercel IP(US02 泄露的病根)。只允许白名单路径,防当成通用 SSRF。
+RELAY_ALLOW = {"/singbox/user/ensure", "/peers/ensure"}
+
+
+def _relay_to_node(server_id, path, payload):
+    """按 server_id 找节点,带该节点 api_secret POST 到 api_url+path(CERT_NONE,同采集器)。"""
+    with _LOCK:
+        srv = next((s for s in _SERVERS if s.get("id") == server_id), None)
+    if not srv:
+        return 404, {"ok": False, "error": "unknown server_id"}
+    if not srv.get("api_url") or not srv.get("api_secret"):
+        return 502, {"ok": False, "error": "server missing api_url/secret"}
+    url = srv["api_url"].rstrip("/") + path
+    data = json.dumps(payload).encode()
+    req = urllib.request.Request(url, data=data, method="POST", headers={
+        "Content-Type": "application/json", "X-API-Secret": srv["api_secret"]})
+    try:
+        with urllib.request.urlopen(req, timeout=12, context=_NOVERIFY) as r:
+            return r.status, {"ok": True, "node_status": r.status,
+                              "body": r.read(500).decode("utf-8", "replace")}
+    except urllib.error.HTTPError as e:
+        return 502, {"ok": False, "node_status": e.code,
+                     "body": e.read(300).decode("utf-8", "replace")}
+    except Exception as e:
+        return 502, {"ok": False, "error": str(e)[:200]}
 
 
 def _valid_node_secret(sec):
@@ -428,6 +458,31 @@ class Handler(BaseHTTPRequestHandler):
                         "err": _USERS.get("err", ""),
                         "users": list(_USERS.get("list") or []),
                     })
+            return
+        self._send(404, {"error": "not found"})
+
+    def do_POST(self):
+        path = self.path.split("?")[0]
+        if path == "/node/relay":
+            # 控制面中转:Vercel(持 MONITOR_READ_TOKEN)把下发动作发来,Oracle 转给节点 :8443。
+            if not self._authed():
+                self._send(401, {"error": "unauthorized"})
+                return
+            try:
+                ln = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(ln).decode("utf-8", "replace")) if ln else {}
+            except Exception:
+                self._send(400, {"error": "bad json"})
+                return
+            sid, npath, payload = req.get("server_id"), req.get("path"), req.get("payload") or {}
+            if not sid:
+                self._send(400, {"error": "server_id required"})
+                return
+            if npath not in RELAY_ALLOW:
+                self._send(400, {"error": f"path not allowed: {npath}"})
+                return
+            code, obj = _relay_to_node(sid, npath, payload)
+            self._send(code, obj)
             return
         self._send(404, {"error": "not found"})
 
