@@ -39,8 +39,10 @@ for U in "${URLS[@]}"; do
   if [ "$code" = "200" ]; then
     CNT="$(python3 -c "import json;print(len(json.load(open('$TMP')).get('users',[])))" 2>/dev/null || echo 0)"
     if [ "${CNT:-0}" -lt 1 ]; then echo "[usersync] $U empty($CNT) -> try next"; continue; fi
-    # ETag 归一化(去 W/ 弱标记、引号、空白、回车)
-    NEWETAG="$(grep -i '^etag:' "$HDR" | tail -1 | sed -E 's/^[^:]*: *//; s/\r//; s#^W/##; s/"//g; s/ //g')"
+    # ETag 归一化(去 W/ 弱标记、引号、空白、回车)。末尾 || true：Vercel 兜底无 ETag 时 grep 退出 1，
+    # 在 set -e + pipefail 下会让这个赋值直接中断整个脚本（在 fetched=1 之前），导致 Oracle 挂、
+    # 回退 Vercel 时每台节点对账全崩。用 || true 吞掉“无 ETag”这种正常情况。
+    NEWETAG="$( { grep -i '^etag:' "$HDR" | tail -1 | sed -E 's/^[^:]*: *//; s/\r//; s#^W/##; s/"//g; s/ //g'; } || true )"
     fetched=1; SRC="$U"; break
   fi
   echo "[usersync] $U -> HTTP $code -> try next"
