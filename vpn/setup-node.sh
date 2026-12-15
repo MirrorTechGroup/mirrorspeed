@@ -62,6 +62,9 @@ info(){ echo -e "${C_G}[INFO]${C_N} $*"; }
 warn(){ echo -e "${C_Y}[WARN]${C_N} $*"; }
 err(){  echo -e "${C_R}[ERR ]${C_N} $*" >&2; }
 step(){ echo; echo -e "${C_G}━━━ $* ━━━${C_N}"; }
+# 仓库就在 /opt/mirrorspeed 时，资源文件的 src 与规范 dest 是同一文件，cp 会报 "same file" 并在
+# set -e 下中断。cp_safe：同一文件(inode -ef)则跳过，否则正常复制。
+cp_safe(){ if [ -e "$1" ] && [ -e "$2" ] && [ "$1" -ef "$2" ]; then :; else cp "$1" "$2"; fi; }
 
 # ── 解析参数 ──────────────────────────────────────────────────────────────
 while [[ $# -gt 0 ]]; do
@@ -293,7 +296,7 @@ step "4/10 管理 API vpn-api(:8443, per-node 密钥, 直连 TLS)"
 # ════════════════════════════════════════════════════════════════════════
 [[ -f "$SCRIPT_DIR/vpn-api/main.py" ]] || { err "缺少 $SCRIPT_DIR/vpn-api/main.py（git pull 到含合并版 main.py 的版本）"; exit 1; }
 mkdir -p "$VPNAPI_DIR"
-cp "$SCRIPT_DIR/vpn-api/main.py" "$VPNAPI_DIR/main.py"; chmod 644 "$VPNAPI_DIR/main.py"
+cp_safe "$SCRIPT_DIR/vpn-api/main.py" "$VPNAPI_DIR/main.py"; chmod 644 "$VPNAPI_DIR/main.py"
 [[ -d "$VENV_DIR" ]] || python3 -m venv "$VENV_DIR"
 "$VENV_DIR/bin/pip" install --quiet --upgrade pip >/dev/null 2>&1 || true
 "$VENV_DIR/bin/pip" install --quiet fastapi "uvicorn[standard]" python-dotenv psutil
@@ -436,7 +439,7 @@ info "端口跳变 ${HOP_MIN}-${HOP_MAX} → :${HY2_PORT} 已就绪"
 # ════════════════════════════════════════════════════════════════════════
 step "7/10 分级限速（ms-singbox-bandwidth，fail-open）"
 # ════════════════════════════════════════════════════════════════════════
-cp "$SCRIPT_DIR/ratelimit/ms-singbox-bandwidth.sh" "$REPO_ROOT/ms-singbox-bandwidth.sh"
+cp_safe "$SCRIPT_DIR/ratelimit/ms-singbox-bandwidth.sh" "$REPO_ROOT/ms-singbox-bandwidth.sh"
 chmod +x "$REPO_ROOT/ms-singbox-bandwidth.sh"
 install -m0644 "$SCRIPT_DIR/ratelimit/ms-singbox-bandwidth.service" /etc/systemd/system/ms-singbox-bandwidth.service
 mkdir -p /etc/mirrorspeed
@@ -453,7 +456,7 @@ info "限速：free=${FREE_RATE} paid=${PAID_RATE}（act_connmark 不可用则 f
 step "8/10 全量对账 agent（ms-usersync.timer，每 10min 从 Oracle 拉名单）"
 # ════════════════════════════════════════════════════════════════════════
 mkdir -p "$REPO_ROOT/vpn"
-cp "$SCRIPT_DIR/node-usersync.sh" "$REPO_ROOT/vpn/node-usersync.sh"; chmod +x "$REPO_ROOT/vpn/node-usersync.sh"
+cp_safe "$SCRIPT_DIR/node-usersync.sh" "$REPO_ROOT/vpn/node-usersync.sh"; chmod +x "$REPO_ROOT/vpn/node-usersync.sh"
 install -m0644 "$SCRIPT_DIR/ms-usersync.service" /etc/systemd/system/ms-usersync.service
 install -m0644 "$SCRIPT_DIR/ms-usersync.timer"   /etc/systemd/system/ms-usersync.timer
 systemctl daemon-reload
