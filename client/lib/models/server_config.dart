@@ -98,14 +98,26 @@ class ServerConfig {
     status:      j['status'] as String? ?? 'online',
   );
 
-  // ── 负载分档（三档色块）────────────────────────────────────────
-  /// 0=空闲(<50%) · 1=适中(50–85%) · 2=繁忙(>85%)。
-  /// 注意：**不**再把 status==offline 当作繁忙——可用性由客户端实测可达性决定并单独
-  /// 以「离线」文字展示；否则后端过时的 offline 会让能连的节点误显示「繁忙」。
-  int get loadTier {
-    if (loadPercent > 85) return 2;
-    if (loadPercent >= 50) return 1;
-    return 0;
+  // ── 负载分档（五档色块）────────────────────────────────────────
+  // 注意：**不**把 status==offline 当作繁忙——可用性由客户端实测可达性决定并单独
+  // 以「离线」文字展示；否则后端过时的 offline 会让能连的节点误显示「繁忙」。
+
+  /// 海外系数修正后的综合评分。`loadPercent` = portal collect-stats 写入的**加权健康分**
+  /// （后端综合 CPU/内存/在线 + 境内扫描延迟/丢包，越大越忙）。海外用户延迟普遍更低、
+  /// 同样后端繁忙度体感更轻，故海外 ×0.8 显示（国内 90 → 海外 72）。
+  /// 仅影响**显示分档**，不影响选节点排序（同一用户对所有节点等比缩放，排序不变）。
+  int effectiveLoad(bool overseas) =>
+      (overseas ? (loadPercent * 0.8).round() : loadPercent).clamp(0, 100);
+
+  /// 5 档忙闲：0 最闲(绿) · 1 · 2 · 3 · 4 最忙(红)。由 [effectiveLoad] 分档。
+  /// 配色/文案见 server_list_screen 的 _loadColor5 / _loadLabel5。
+  int loadTier5(bool overseas) {
+    final v = effectiveLoad(overseas);
+    if (v < 20) return 0;
+    if (v < 40) return 1;
+    if (v < 60) return 2;
+    if (v < 80) return 3;
+    return 4;
   }
 
   /// 公开节点（/api/servers）——仅用于未登录时展示列表，无 wg_conf/密钥。

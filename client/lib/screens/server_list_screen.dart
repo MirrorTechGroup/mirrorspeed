@@ -9,6 +9,7 @@ import '../services/api_service.dart';
 import '../providers/shared_node_provider.dart';
 import '../models/free_node.dart';
 import '../utils/free_country.dart';
+import '../utils/dns_region.dart';
 import '../brand.dart';
 import '../theme.dart';
 import '../app.dart' show rootMessengerKey;
@@ -22,10 +23,15 @@ class ServerListScreen extends StatefulWidget {
 class _ServerListScreenState extends State<ServerListScreen> {
   Timer? _refreshTimer;
   late String _tier;   // premium=优质(WireGuard) / shared=共享(sing-box)
+  bool _overseas = false;   // 用户是否确知在境外 → 忙闲分档按 ×0.8 显示（需求A）
 
   @override
   void initState() {
     super.initState();
+    // 隧道未连接时解析一次出口地区；境外用户忙闲分档整体下调（海外延迟更低、体感更轻）。
+    DnsRegionStore.effectiveOverseas().then((v) {
+      if (mounted && v != _overseas) setState(() => _overseas = v);
+    });
     // 按当前偏好落到对应 tab：共享连着/偏好共享 → 直接进共享 tab，与主页当前节点卡一致。
     _tier = context.read<SharedNodeProvider>().preferShared ? 'shared' : 'premium';
     if (_tier == 'shared') {
@@ -278,6 +284,7 @@ class _ServerListScreenState extends State<ServerListScreen> {
                 final server = row.server!;
                 return _ServerTile(
                   server:   server,
+                  overseas: _overseas,
                   isActive: !vpn.autoSelect && vpn.activeServer?.id == server.id,
                   onTap: () async {
                     vpn.markTap();   // 诊断：标记点击时刻(含下面的导航/setAutoSelect 耗时)
@@ -330,13 +337,26 @@ class _ContinentHeader extends StatelessWidget {
   }
 }
 
-// ── 三档负载色块通用工具 ─────────────────────────────────────────────
-// tier: 0 空闲(绿) · 1 适中(黄) · 2 繁忙(红)
-Color _loadColor(int tier) =>
-    tier == 0 ? kSuccess : (tier == 1 ? Colors.amber : kDanger);
-String _loadLabel(int tier) => tier == 0
-    ? tr('空闲','Idle')
-    : (tier == 1 ? tr('适中','Busy') : tr('繁忙','Full'));
+// ── 五档负载色块通用工具（绿→红渐变）──────────────────────────────────
+// tier: 0 空闲(绿) · 1 较空(浅绿) · 2 适中(黄) · 3 较忙(橙) · 4 繁忙(红)
+// 取自 ServerConfig.loadTier5(overseas)：综合健康分经海外系数修正后分档。
+const List<Color> _kLoadColors5 = [
+  kSuccess,            // 0 空闲
+  Color(0xFF9CCC65),   // 1 较空（浅绿）
+  Colors.amber,        // 2 适中
+  Color(0xFFFF9800),   // 3 较忙（橙）
+  kDanger,             // 4 繁忙
+];
+Color _loadColor5(int tier) => _kLoadColors5[tier.clamp(0, 4)];
+String _loadLabel5(int tier) {
+  switch (tier.clamp(0, 4)) {
+    case 0: return tr('空闲', 'Idle');
+    case 1: return tr('较空', 'Light');
+    case 2: return tr('适中', 'Moderate');
+    case 3: return tr('较忙', 'Busy');
+    default: return tr('繁忙', 'Full');
+  }
+}
 
 // 信号格颜色：4 满格绿 · 3 浅绿 · 2 黄 · 1 红 · 0 灰
 Color _signalColor(int bars) {
@@ -447,14 +467,15 @@ class _AutoTile extends StatelessWidget {
 class _ServerTile extends StatelessWidget {
   final ServerConfig server;
   final bool          isActive;
+  final bool          overseas;
   final VoidCallback  onTap;
-  const _ServerTile({ required this.server, required this.isActive, required this.onTap });
+  const _ServerTile({ required this.server, required this.isActive, required this.overseas, required this.onTap });
 
   @override
   Widget build(BuildContext context) {
     final dispLat = server.displayLatencyMs;   // 校正后展示延迟（仅用于判断是否超时）
     final bars    = server.signalBars;
-    final tier    = server.loadTier;
+    final tier    = server.loadTier5(overseas);
     // 状态显示：**以客户端实测可达性为准**（后端 status 可能过时/误报 offline）。
     //   仍在测量               → 转圈
     //   实测到延迟(可达)        → 信号格（即便后端报 offline，能测到就是能连）
@@ -488,11 +509,11 @@ class _ServerTile extends StatelessWidget {
                 style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
               const SizedBox(height: 3),
               Row(children: [
-                // 三档负载色块
+                // 五档负载色块（绿→红）
                 Container(width: 8, height: 8, decoration: BoxDecoration(
-                  color: _loadColor(tier), borderRadius: BorderRadius.circular(2))),
+                  color: _loadColor5(tier), borderRadius: BorderRadius.circular(2))),
                 const SizedBox(width: 5),
-                Text(_loadLabel(tier),
+                Text(_loadLabel5(tier),
                   style: TextStyle(color: msNow.textSecondary.withOpacity(0.5), fontSize: 12)),
               ]),
             ])),

@@ -969,8 +969,11 @@ class VpnProvider extends ChangeNotifier {
     }
   }
 
-  // ── 智能分配：综合「延迟 70% + 负载 30%」打分，选最优节点 ──────────
+  // ── 智能分配：综合「延迟 50% + 综合健康评分 50%」打分，选最优节点 ──────────
   // 仅在候选含真实(可连)节点时有意义；offline / display-only 不参与。
+  // loadPercent = portal collect-stats 写入的**加权综合健康评分**（后端综合 CPU/内存/在线 +
+  // 境内扫描延迟/丢包，越小越健康=越该选）。需求：智能选节点以此综合评分为准 → 从原来 30%
+  // 提到 50%，与用户本机实测 RTT 各半：既尊重节点整体健康（尤其境内扫描质量），又兼顾本机路径。
   ServerConfig? pickAutoServer(List<ServerConfig> servers) {
     final cands = servers
         .where((s) => !s.isDisplayOnly && s.status != 'offline')
@@ -982,8 +985,10 @@ class VpnProvider extends ChangeNotifier {
     double scoreOf(ServerConfig s) {
       // 延迟归一化到 0–1（以 300ms 为满刻度；无样本按最差 300 计）。
       final lat = (s.latencyMs ?? 300).clamp(0, 300) / 300.0;
-      final load = s.loadPercent.clamp(0, 100) / 100.0;
-      return 0.7 * lat + 0.3 * load;   // 越小越好
+      // 综合健康评分归一化 0–1（越小越好）。选节点用原始分，不乘海外系数——同一用户对所有
+      // 节点等比缩放，排序不变（海外系数只影响列表显示分档）。
+      final score = s.loadPercent.clamp(0, 100) / 100.0;
+      return 0.5 * lat + 0.5 * score;   // 越小越好
     }
     cands.sort((a, b) => scoreOf(a).compareTo(scoreOf(b)));
     return cands.first;
