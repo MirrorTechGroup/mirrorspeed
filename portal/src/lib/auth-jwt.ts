@@ -13,6 +13,13 @@ import type { NextRequest } from 'next/server'
 // (签名不符 / 过期一律不放行),所以绝不会误放行伪造 token;最坏情况就是退回原来的 getUser 行为。
 // 代价:本地验签不查吊销,登出/封禁的 token 在过期前(通常 ≤1h)仍可用 —— 对拉配置接口可接受。
 
+// 冷启动时打一行,便于确认本地验签是否已激活(配好 SUPABASE_JWT_SECRET 后此 warn 消失)。
+if (!process.env.SUPABASE_JWT_SECRET) {
+  console.warn('[auth-jwt] SUPABASE_JWT_SECRET 未配置 → 热路径回退 supabase.auth.getUser(每次请求打 Supabase Auth)。配置后可零 Auth 请求。')
+} else {
+  console.log('[auth-jwt] 本地 JWT 验签已激活(HS256),热路径不再调用 supabase.auth.getUser。')
+}
+
 function b64urlToBuf(s: string): Buffer {
   const t = s.replace(/-/g, '+').replace(/_/g, '/')
   const pad = t.length % 4 ? 4 - (t.length % 4) : 0
