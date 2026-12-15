@@ -82,7 +82,7 @@ setup-node.sh  --mode fresh|existing  [--country DE --name FRA01 ...]
 
 ## 4. 开放决策（请审阅时拍板）
 
-1. **`11-sync-servers` 去留**：**高风险、且现在低收益 → 建议保持现状,暂不退役。**
+1. **`11-sync-servers` 去留**：**✅ 已决策:保持现状,不退役(2026-12-15,lonzo)**。高风险、且现在低收益(见下)。
    - **关键纠偏**:`ms-sync-servers` **已不在节点/Vercel 跑,早迁到 Oracle 控制机了**(见 [[project_oracle_bastion]])。所以"去掉节点→Supabase 直连、省额度"这个收益**基本已达成**;退役 11 剩下的只是"把 Oracle 上 ms-sync-servers + ms-monitor 两个服务合一",省点重复探活,价值不大。
    - **为什么高风险(牵一发动全身)**:
      1. `vpn_servers.status` / `node_health_state` 是 **`/api/servers`(公开列表)+ `/api/mobile/configs`(客户端选路)唯一写入者**,写错 → 全体用户立刻拿到过期上下线、连到死节点或好节点被隐藏。blast radius=全量,且不 fail-open。
