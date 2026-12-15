@@ -17,7 +17,7 @@
 | `04-singbox-setup.sh` | sing-box 服务端（hy2 + vless-reality）+ clash_api | 核心 | **合并**→ 模块「sing-box 核心」 |
 | `05-nftables-setup.sh` | nftables 防火墙策略 | 核心 | **合并**→ 模块「防火墙加固」 |
 | `07-vpnapi-setup.sh` | vpn-api（FastAPI :8443），per-node 密钥 | 核心 | **合并**→ 模块「管理 API」 |
-| `08-port-hopping-setup.sh` | hy2 时间派生端口跳变 | 核心(可选) | **合并**（开关可选） |
+| `08-port-hopping-setup.sh` | **AWG** 时间派生端口跳变(HMAC-time → iptables DNAT→51820) | **遗留** | **弃用**（这是 AWG 的,不是 hy2 的；hy2 跳变在 04,见下 §2.10 核实结论） |
 | `12-usersync-setup.sh` + `node-usersync.sh` | 阶段二全量对账 agent（拉 tier、维护用户 + 限速打标） | 核心 | **合并**→ 模块「对账 agent」 |
 | `ratelimit/ms-singbox-bandwidth.sh` (+.service) | 分级下行限速（tc/ifb/nft，free4M/paid20M） | 核心(新) | **合并**→ 模块「分级限速」 |
 | `monitor/backfill-node.sh` | 存量节点回填（注入 clash_api + 新 main.py + usersync） | 核心(新) | **并入** setup-node.sh 的「存量模式」 |
@@ -31,7 +31,7 @@
 | `fix-cert.sh` | 续期节点管理域名证书（443 冲突处理） | 核心 | **并入** setup-node.sh「证书」模块 + 保留独立工具 |
 | `fix-subnet-acl.sh` / `reset-peers.sh` | AWG 网段 ACL / 清 peer | **遗留** | **弃用** |
 
-**结论**：核心 10 个、遗留 7 个。新节点是**纯 sing-box**，整条 AWG/nginx/wstunnel 链全部不装。
+**结论**：核心 9 个、遗留 8 个(08 归入遗留——它是 AWG 的端口跳变，非 hy2)。新节点是**纯 sing-box**，整条 AWG/nginx/wstunnel 链全部不装。
 
 ---
 
@@ -54,6 +54,8 @@ setup-node.sh  --mode fresh|existing  [--country DE --name FRA01 ...]
    - `experimental.clash_api`（127.0.0.1:9090，随机 secret）——快照在线数据源。
    - `experimental.v2ray_api` stats（127.0.0.1）——**Layer 2 在线精确到用户名**（见 §3）。
    - cache_file（持久 cache，加速冷启）。
+   - **hy2 端口跳变(已核实线上生效)**:hy2 监听单口 `18443`,nft 把整段 `UDP HOP_MIN-HOP_MAX` **redirect 到 :18443**(承载 unit `ms-singbox-nft.service`,active+enabled);DB 存 `hy2_hop_min/max`→`/api/mobile/configs` 下发 `ports`→客户端 sing-box `server_ports:["min:max"]` 自行在段内跳。这是 hy2 自己的机制,**与 AWG 的 08(时间派生 HMAC)无关**,不需要共享 time-secret。抗"单 UDP 端口限速/封锁";协议级反 DPI 另由 `obfs: salamander`(已启用)负责。
+     **统一跳变段(待定死)**:现网不统一——7 台 `50000-60000`、us02 `30000-49999`。`setup-node.sh` 应**定死一个标准段**(建议 `50000-60000`),existing 模式把 us02 对齐。
 4. **高性能**：
    - hy2：Brutal 拥塞控制（`ignore_client_bandwidth` 策略 + up/down 协商）——对抗 GFW 丢包限速（见 [[GFW丢包记忆]]）。
    - smux：客户端侧多路复用（服务端 reality 原生支持，无需额外配置；文档化客户端参数）。
@@ -84,8 +86,9 @@ setup-node.sh  --mode fresh|existing  [--country DE --name FRA01 ...]
    - **建议**：节点停止直写 Supabase；由 **Oracle 采集器**把 status/负载**反向写回** Supabase（或 portal 读 Oracle）。彻底去掉节点→Supabase 直连，省额度 + 收口。→ 退役 11。
 2. **上行限速**：当前只限下行（用户感知速度）。是否也限上行（eth0 egress 按 mark）？**建议**：暂不，下行足够区分体验。
 3. **:8443 收口**（#1-C）：锁成仅 Oracle 可达需要先做 #1-B（Vercel→Oracle 中转，否则断 Vercel 直连）。脚本里留**开关**，默认关，B 做完再开。
-4. **端口跳变(08)**：是否所有节点默认开？**建议**：hy2 默认开小范围跳变段。
-5. **AWG 彻底移除**：存量节点上的 awg0/09-ratelimit 残骸是否在 existing 模式里**主动清理**？**建议**：清理（停 awg、删 tc、留 nft 基础），避免混淆。
+4. **hy2 跳变段统一**：现网 7 台 `50000-60000`、us02 `30000-49999`。**建议**：定死标准段 `50000-60000`，existing 模式把 us02 对齐(改 DB `hy2_hop_min/max` + 节点 nft redirect 段 + 重启 `ms-singbox-nft`；客户端下次拉配置自动跟上)。(08 的 AWG 时间派生跳变已判遗留弃用。)
+5. **AWG 彻底移除(含端口跳变残骸)**：存量节点上的 awg0 / 09-ratelimit / **AWG 端口跳变 DNAT** 残骸是否在 existing 模式里**主动清理**？实测 DE02 仍挂着老的 `udp dport 37459/45543/... redirect to :51820`(08/awg-port-rotate 的死规则)。**建议**:清理(停 awg、删 tc、删这些 DNAT、留 nft 基础 + hy2 的 50000-60000 redirect)，避免混淆。
+6. **客户端 AWG 死代码退役**：`client/lib/services/port_hopping.dart`(AWG HMAC 时间派生端口,配 `awg-port-rotate.sh`+`/etc/wireguard/.port-secret`)在纯 sing-box 下已不用；hy2 跳变走 `singbox_premium.dart` 的 `server_ports`。**建议**:随 AWG 一起删(确认无引用后)。
 
 ---
 
