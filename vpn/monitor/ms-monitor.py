@@ -69,7 +69,7 @@ _NOVERIFY = ssl.create_default_context()
 _NOVERIFY.check_hostname = False
 _NOVERIFY.verify_mode = ssl.CERT_NONE
 
-USERS_REFRESH_SEC = int(ENV.get("MONITOR_USERS_REFRESH_SEC") or os.getenv("MONITOR_USERS_REFRESH_SEC") or "300")
+USERS_REFRESH_SEC = int(ENV.get("MONITOR_USERS_REFRESH_SEC") or os.getenv("MONITOR_USERS_REFRESH_SEC") or "900")  # 注册汇总变化慢,15min 足够(实时在线来自 90s 节点轮询),省 Supabase egress
 
 # ── 名单分发(Oracle 当中转):本机拉 1 次 portal /api/node/users(已解密全量),缓存后扇给各节点。
 # 省掉"每节点各自直连 Supabase/Vercel 拉全表"的 N 倍 egress。节点带 ETag,没变回 304 近乎零传输。
