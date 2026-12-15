@@ -625,6 +625,9 @@ class VpnProvider extends ChangeNotifier {
         _degrading   = false;                      // 连通成功，结束降级链
         lastUsableMs = sw?.elapsedMilliseconds;    // 诊断打点
         notifyListeners();
+        // 隧道已确认能上网 → 顺手经隧道刷新动态前置清单（入口发现机制；失败静默）。
+        // 放这里是因为必须隧道通了才能从被封域名拉到更新。
+        ApiService.instance.refreshFronts();
         return;
       }
     }

@@ -11,7 +11,7 @@ import '../models/server_config.dart';
 class ApiService {
   static ApiService get instance => _instance;
   static final ApiService _instance = ApiService._();
-  ApiService._();
+  ApiService._() { _loadFrontsFromStore(); }
 
   // 优质节点配置（含 wg 私钥）本地缓存：存加密的 secure storage，不落明文。
   // 作用：冷启动先读缓存秒出节点列表；当 www.mirrorspeed.com（引导域名）被墙/超时
@@ -44,10 +44,46 @@ class ApiService {
   String? _activeBase;
   static const Duration _kNetTimeout = Duration(seconds: 12);
 
+  // ── 动态前置（入口发现机制）─────────────────────────────────────
+  // 连上节点后【经隧道】从 /api/mobile/current-fronts 拉到的备用引导域名，持久化后
+  // 插到静态 kApiBases 前面。关键：即便主/兜底域名在公网被 GFW 封，隧道一旦建立就能
+  // 更新"回家路"——这是 App 必须提前内置、事后补不了的逻辑。见 project_censorship_resilience_plan。
+  static const _kFrontsKey = 'dynamic_fronts_v1';
+  List<String> _dynamicBases = const [];
+
+  static bool _validFront(String u) =>
+      u.startsWith('https://') && (Uri.tryParse(u)?.host.isNotEmpty ?? false);
+
+  Future<void> _loadFrontsFromStore() async {
+    try {
+      final raw = await _secure.read(key: _kFrontsKey);
+      if (raw == null || raw.isEmpty) return;
+      _dynamicBases = (jsonDecode(raw) as List)
+          .map((e) => e.toString()).where(_validFront).toList();
+    } catch (_) {/* ignore：静态兜底仍在 */}
+  }
+
+  /// 连上节点后经隧道刷新动态前置清单；失败静默（静态 kApiBases 仍兜底）。
+  /// 须在隧道已连通时调用，否则被封域名拉不到也就无从更新。
+  Future<void> refreshFronts() async {
+    try {
+      final res = await _get('/api/mobile/current-fronts');
+      if (res.statusCode != 200) return;
+      final j = jsonDecode(res.body) as Map<String, dynamic>;
+      final fronts = ((j['fronts'] as List?) ?? const [])
+          .map((e) => e.toString()).where(_validFront).toList();
+      if (fronts.isEmpty) return;
+      _dynamicBases = fronts;
+      await _secure.write(key: _kFrontsKey, value: jsonEncode(fronts));
+      if (kDebugMode) debugPrint('动态前置已更新: ${fronts.length} 个');
+    } catch (_) {/* ignore：静态兜底仍在 */}
+  }
+
   List<String> get _bases {
     final seen = <String>{};
     final out  = <String>[];
     if (_activeBase != null && seen.add(_activeBase!)) out.add(_activeBase!);
+    for (final b in _dynamicBases) { if (seen.add(b)) out.add(b); }  // 动态前置优先于静态
     for (final b in kApiBases) { if (seen.add(b)) out.add(b); }
     return out;
   }

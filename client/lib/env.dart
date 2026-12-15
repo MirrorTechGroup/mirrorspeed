@@ -19,11 +19,18 @@ const String kApiBase         = String.fromEnvironment('API_BASE',
     defaultValue: 'https://portal.mirrorspeed.com');
 const String kApiBaseFallback = String.fromEnvironment('API_BASE_FALLBACK',
     defaultValue: 'https://mirrorspeed.eu.cc');
+// 第二兜底引导域名（用户自有域名，抗封占位）。主域名+第一兜底都被 GFW 封时用；
+// 将来换成挂大 CDN 的可抛弃前置。见入口发现机制（docs / project_censorship_resilience_plan）。
+const String kApiBaseFallback2 = String.fromEnvironment('API_BASE_FALLBACK2',
+    defaultValue: 'https://vps.mirrorsend.com');
 
-/// 引导域名候选（按优先级）。为空项自动剔除，便于只配一个时降级。
+/// 静态引导域名候选（按优先级，编译期内置）。为空项自动剔除。
+/// 注意：运行时还会把【连上节点后经隧道拉到的动态前置】插到这些前面
+/// （见 ApiService._bases / refreshFronts）——那部分封了也能从隧道更新。
 List<String> get kApiBases => [
       kApiBase,
       kApiBaseFallback,
+      kApiBaseFallback2,
     ].where((e) => e.isNotEmpty).toList();
 
 // iOS Network Extension Bundle ID（须与 Xcode 配置一致）
