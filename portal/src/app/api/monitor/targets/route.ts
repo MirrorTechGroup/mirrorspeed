@@ -1,4 +1,5 @@
 import { createAdminClient } from '@/lib/supabase/server'
+import { relayToNode } from '@/lib/node-relay'
 import { NextRequest, NextResponse } from 'next/server'
 
 export const dynamic = 'force-dynamic'
@@ -49,19 +50,10 @@ export async function GET(req: NextRequest) {
     let relayHost = srv.endpoint
     try { if (srv.api_url) relayHost = new URL(srv.api_url).hostname } catch { /* keep */ }
 
-    // 幂等把监控凭据 ensure 到节点（best-effort，失败不阻断，标记 ensured=false）
-    let ensured = false
-    if (srv.api_url && srv.api_secret) {
-      try {
-        const resp = await fetch(`${srv.api_url}/singbox/user/ensure`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-API-Secret': srv.api_secret },
-          body: JSON.stringify({ name: 'ms-monitor', uuid: MON_UUID, hy2_password: MON_HY2 }),
-          signal: AbortSignal.timeout(8000),
-        })
-        ensured = resp.ok
-      } catch { /* leave ensured=false */ }
-    }
+    // 幂等把监控凭据 ensure 到节点（best-effort，经 Oracle 中转，失败不阻断，标记 ensured=false）
+    const ensureRes = await relayToNode(srv, 'POST', '/singbox/user/ensure',
+      { name: 'ms-monitor', uuid: MON_UUID, hy2_password: MON_HY2 }).catch(() => ({ ok: false }))
+    const ensured = ensureRes.ok
 
     return {
       server_id: srv.id,

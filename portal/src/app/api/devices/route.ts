@@ -1,32 +1,22 @@
 import { createServerSupabaseClient, createAdminClient } from '@/lib/supabase/server'
 import { encryptKey } from '@/lib/clash'
 import { buildPeerName } from '@/lib/wireguard'
+import { relayToNode, type NodeSrv } from '@/lib/node-relay'
 import { NextRequest, NextResponse } from 'next/server'
 
-// 调用指定服务器的 FastAPI 创建 Peer（使用该服务器自己的 api_secret）
+// 在指定服务器创建 Peer（经 Oracle 中转，用该服务器自己的 api_secret）
 async function createPeerOnServer(
-  apiUrl: string,
-  secret: string,
+  srv: NodeSrv,
   peerName: string
 ): Promise<{ public_key: string; private_key: string; preshared_key: string; vpn_ip: string }> {
-  const res = await fetch(`${apiUrl}/peers`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-API-Secret': secret },
-    body: JSON.stringify({ peer_name: peerName }),
-  })
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}))
-    throw new Error(`Server ${apiUrl} returned ${res.status}: ${err.detail ?? res.statusText}`)
-  }
-  return res.json()
+  const r = await relayToNode(srv, 'POST', '/peers', { peer_name: peerName }, 10000)
+  if (!r.ok) throw new Error(`peers ${r.status || r.detail}`)
+  return JSON.parse(r.body || '{}')
 }
 
-// 调用指定服务器的 FastAPI 删除 Peer
-async function deletePeerOnServer(apiUrl: string, secret: string, peerName: string): Promise<void> {
-  await fetch(`${apiUrl}/peers/${encodeURIComponent(peerName)}`, {
-    method: 'DELETE',
-    headers: { 'X-API-Secret': secret },
-  })
+// 删除指定服务器的 Peer（经 Oracle 中转）
+async function deletePeerOnServer(srv: NodeSrv, peerName: string): Promise<void> {
+  await relayToNode(srv, 'DELETE', `/peers/${encodeURIComponent(peerName)}`)
 }
 
 // POST /api/devices — 添加设备（在所有活跃服务器上同时创建 Peer）
@@ -80,10 +70,9 @@ export async function POST(req: NextRequest) {
   // 2. 在所有服务器上并发创建 Peer（确定性命名 + per-server secret，与移动端一致）
   const peerResults = await Promise.allSettled(
     servers.map(async (server) => {
-      if (!server.api_secret) throw new Error(`VPN server ${server.name} 未配置 api_secret`)
       const peerName = buildPeerName(device.id, server.id)
 
-      const peerInfo = await createPeerOnServer(server.api_url, server.api_secret, peerName)
+      const peerInfo = await createPeerOnServer(server, peerName)
 
       const { error } = await admin.from('vpn_device_peers').insert({
         device_id:         device.id,
@@ -152,17 +141,16 @@ export async function DELETE(req: NextRequest) {
   // 拉取该设备的所有 server peers
   const { data: peers } = await admin
     .from('vpn_device_peers')
-    .select('peer_name, server:vpn_servers(api_url, api_secret)')
+    .select('peer_name, server:vpn_servers(id, api_url, api_secret)')
     .eq('device_id', deviceId)
     .eq('is_active', true)
 
-  // 并发从所有服务器删除
+  // 并发从所有服务器删除（经 Oracle 中转）
   await Promise.allSettled(
     (peers ?? []).map(async (peer) => {
-      const apiUrl = (peer.server as any)?.api_url
-      const secret = (peer.server as any)?.api_secret
-      if (apiUrl && secret) {
-        await deletePeerOnServer(apiUrl, secret, peer.peer_name).catch(e =>
+      const srv = (peer.server as any)
+      if (srv?.id && peer.peer_name) {
+        await deletePeerOnServer(srv, peer.peer_name).catch(e =>
           console.error(`[devices DELETE] Failed to delete peer ${peer.peer_name}:`, e)
         )
       }

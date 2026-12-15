@@ -1,5 +1,6 @@
 import { createAdminClient } from '@/lib/supabase/server'
 import { stripe } from '@/lib/stripe'
+import { relayToNode } from '@/lib/node-relay'
 import { NextRequest, NextResponse } from 'next/server'
 import type Stripe from 'stripe'
 
@@ -94,20 +95,17 @@ export async function POST(req: NextRequest) {
         // 拉取这些设备在各服务器上的 peer（含该服务器自己的 api_secret）
         const { data: peers } = deviceIds.length
           ? await admin.from('vpn_device_peers')
-              .select('id, peer_name, server:vpn_servers(api_url, api_secret)')
+              .select('id, peer_name, server:vpn_servers(id, api_url, api_secret)')
               .in('device_id', deviceIds)
               .eq('is_active', true)
           : { data: [] as any[] }
 
         // 逐一从各自服务器删除 peer
         for (const peer of peers ?? []) {
-          const apiUrl = (peer.server as any)?.api_url
-          const secret = (peer.server as any)?.api_secret
-          if (apiUrl && secret) {
-            await fetch(`${apiUrl}/peers/${encodeURIComponent(peer.peer_name)}`, {
-              method:  'DELETE',
-              headers: { 'X-API-Secret': secret },
-            }).catch(e => console.error(`[webhook] delete peer ${peer.peer_name} failed:`, e))
+          const srv = (peer.server as any)
+          if (srv?.id && peer.peer_name) {
+            await relayToNode(srv, 'DELETE', `/peers/${encodeURIComponent(peer.peer_name)}`)
+              .catch(e => console.error(`[webhook] delete peer ${peer.peer_name} failed:`, e))
           }
           await admin.from('vpn_device_peers').update({ is_active: false }).eq('id', peer.id)
         }

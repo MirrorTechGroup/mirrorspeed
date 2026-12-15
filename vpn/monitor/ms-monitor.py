@@ -196,14 +196,26 @@ def _refresh_userlist():
         print(f"[monitor] refresh_userlist error: {e}", file=sys.stderr)
 
 
-# Oracle 当控制面中转:Vercel 把"给某节点下发用户"的 POST 发到这里,Oracle 用自己缓存的
-# 节点 api_secret 转发到节点 :8443。这样节点 :8443 只需对 Oracle 固定 IP 开放(#1-C 收口),
-# 不再暴露公网共享密钥给动态 Vercel IP(US02 泄露的病根)。只允许白名单路径,防当成通用 SSRF。
-RELAY_ALLOW = {"/singbox/user/ensure", "/peers/ensure"}
+# Oracle 当控制面中转:Vercel 把"对某节点的管理调用"发到这里,Oracle 用自己缓存的节点
+# api_secret 转发到节点 :8443。这样节点 :8443 只需对 Oracle 固定 IP 开放(#1-C 收口),不再
+# 暴露公网共享密钥给动态 Vercel IP(US02 泄露的病根)。只允许白名单(method,path),防通用 SSRF。
+_RELAY_MAX_BODY = 4 * 1024 * 1024  # GET /peers 全量 ~数千条,给够
 
 
-def _relay_to_node(server_id, path, payload):
-    """按 server_id 找节点,带该节点 api_secret POST 到 api_url+path(CERT_NONE,同采集器)。"""
+def _relay_allowed(method, path):
+    if method == "GET":
+        return path in ("/stats", "/peers")
+    if method == "POST":
+        return path in ("/singbox/user/ensure", "/peers/ensure", "/peers",
+                        "/peers/remove", "/singbox/user/remove")
+    if method == "DELETE":
+        return path.startswith("/peers/") and ".." not in path   # /peers/<peer_name>
+    return False
+
+
+def _relay_to_node(server_id, method, path, payload):
+    """按 server_id 找节点,带该节点 api_secret 以 method 转发到 api_url+path(CERT_NONE,同采集器)。
+    回传节点完整 body(GET /stats、/peers 的数据调用方要用)。"""
     with _LOCK:
         srv = next((s for s in _SERVERS if s.get("id") == server_id), None)
     if not srv:
@@ -211,16 +223,19 @@ def _relay_to_node(server_id, path, payload):
     if not srv.get("api_url") or not srv.get("api_secret"):
         return 502, {"ok": False, "error": "server missing api_url/secret"}
     url = srv["api_url"].rstrip("/") + path
-    data = json.dumps(payload).encode()
-    req = urllib.request.Request(url, data=data, method="POST", headers={
-        "Content-Type": "application/json", "X-API-Secret": srv["api_secret"]})
+    headers = {"X-API-Secret": srv["api_secret"]}
+    data = None
+    if method in ("POST", "PUT", "PATCH"):
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(payload or {}).encode()
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=12, context=_NOVERIFY) as r:
             return r.status, {"ok": True, "node_status": r.status,
-                              "body": r.read(500).decode("utf-8", "replace")}
+                              "body": r.read(_RELAY_MAX_BODY).decode("utf-8", "replace")}
     except urllib.error.HTTPError as e:
         return 502, {"ok": False, "node_status": e.code,
-                     "body": e.read(300).decode("utf-8", "replace")}
+                     "body": e.read(2000).decode("utf-8", "replace")}
     except Exception as e:
         return 502, {"ok": False, "error": str(e)[:200]}
 
@@ -474,14 +489,16 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 self._send(400, {"error": "bad json"})
                 return
-            sid, npath, payload = req.get("server_id"), req.get("path"), req.get("payload") or {}
+            sid = req.get("server_id")
+            method = (req.get("method") or "POST").upper()
+            npath, payload = req.get("path"), req.get("payload") or {}
             if not sid:
                 self._send(400, {"error": "server_id required"})
                 return
-            if npath not in RELAY_ALLOW:
-                self._send(400, {"error": f"path not allowed: {npath}"})
+            if not _relay_allowed(method, npath or ""):
+                self._send(400, {"error": f"not allowed: {method} {npath}"})
                 return
-            code, obj = _relay_to_node(sid, npath, payload)
+            code, obj = _relay_to_node(sid, method, npath, payload)
             self._send(code, obj)
             return
         self._send(404, {"error": "not found"})

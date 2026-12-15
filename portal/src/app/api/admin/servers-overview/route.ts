@@ -1,5 +1,8 @@
 import { createAdminClient, getUser } from '@/lib/supabase/server'
+import { relayToNode } from '@/lib/node-relay'
 import { NextResponse } from 'next/server'
+
+const sj = (s: string) => { try { return JSON.parse(s) } catch { return null } }
 
 export const dynamic = 'force-dynamic'
 export const runtime  = 'nodejs'
@@ -77,13 +80,12 @@ export async function GET(req: Request) {
     }
     if (!srv.api_url || !srv.api_secret) return { ...base, online: false, error: 'no api', peers: [] }
     try {
-      const headers = { 'X-API-Secret': srv.api_secret }
       const [statsR, peersR] = await Promise.all([
-        fetch(`${srv.api_url}/stats`, { headers, signal: AbortSignal.timeout(5000) }),
-        fetch(`${srv.api_url}/peers`, { headers, signal: AbortSignal.timeout(5000) }),
+        relayToNode(srv, 'GET', '/stats', undefined, 6000),
+        relayToNode(srv, 'GET', '/peers', undefined, 6000),
       ])
-      const stats = statsR.ok ? await statsR.json() : null
-      const peersRaw = peersR.ok ? await peersR.json() : []
+      const stats = statsR.ok ? sj(statsR.body) : null
+      const peersRaw = (peersR.ok ? sj(peersR.body) : null) ?? []
       const now = Date.now()
       let fast = 0, relay = 0
       let paidOn = 0, freeOn = 0, superOn = 0

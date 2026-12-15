@@ -1,4 +1,5 @@
 import { createAdminClient } from '@/lib/supabase/server'
+import { relayToNode } from '@/lib/node-relay'
 import { NextRequest, NextResponse } from 'next/server'
 
 export const dynamic = 'force-dynamic'
@@ -41,12 +42,10 @@ export async function GET(req: NextRequest) {
   await Promise.allSettled((servers ?? []).map(async (srv: any) => {
     if (!srv.api_secret || !srv.api_url) { out.push({ server: srv.name, removed: 0, orphans: 0, stale: 0, error: 'no api' }); return }
     try {
-      // 1) 服务器实际 peer
-      const resp = await fetch(`${srv.api_url}/peers`, {
-        headers: { 'X-API-Secret': srv.api_secret }, signal: AbortSignal.timeout(8000),
-      })
-      if (!resp.ok) { out.push({ server: srv.name, removed: 0, orphans: 0, stale: 0, error: `peers ${resp.status}` }); return }
-      const peers = await resp.json() as Array<{ public_key: string; last_handshake: string | null }>
+      // 1) 服务器实际 peer（经 Oracle 中转）
+      const resp = await relayToNode(srv, 'GET', '/peers', undefined, 10000)
+      if (!resp.ok) { out.push({ server: srv.name, removed: 0, orphans: 0, stale: 0, error: `peers ${resp.status || resp.detail}` }); return }
+      const peers = (JSON.parse(resp.body || '[]')) as Array<{ public_key: string; last_handshake: string | null }>
 
       let orphans = 0, stale = 0
       const toRemove: string[] = []
@@ -62,12 +61,7 @@ export async function GET(req: NextRequest) {
       // 3) 逐个移除
       for (const pk of toRemove) {
         try {
-          await fetch(`${srv.api_url}/peers/remove`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-API-Secret': srv.api_secret },
-            body: JSON.stringify({ public_key: pk }),
-            signal: AbortSignal.timeout(6000),
-          })
+          await relayToNode(srv, 'POST', '/peers/remove', { public_key: pk }, 8000)
           // 标记 DB（仅在册的；孤儿可能没有 DB 行）
           await (admin.from('vpn_device_peers') as any)
             .update({ provisioned: false }).eq('server_id', srv.id).eq('public_key', pk)

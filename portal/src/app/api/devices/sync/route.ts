@@ -2,6 +2,7 @@ import { createAdminClient } from '@/lib/supabase/server'
 import { createServerSupabaseClient } from '@/lib/supabase/server'
 import { encryptKey } from '@/lib/clash'
 import { buildPeerName } from '@/lib/wireguard'
+import { relayToNode } from '@/lib/node-relay'
 import { NextRequest, NextResponse } from 'next/server'
 
 // POST /api/devices/sync
@@ -63,15 +64,9 @@ export async function POST(req: NextRequest) {
       const peerName = buildPeerName(device.id, server.id)
 
       try {
-        if (!server.api_secret) throw new Error('missing api_secret')
-        const res = await fetch(`${server.api_url}/peers`, {
-          method:  'POST',
-          headers: { 'Content-Type': 'application/json', 'X-API-Secret': server.api_secret },
-          body:    JSON.stringify({ peer_name: peerName }),
-        })
-
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        const peerInfo = await res.json()
+        const res = await relayToNode(server, 'POST', '/peers', { peer_name: peerName }, 10000)
+        if (!res.ok) throw new Error(`peers ${res.status || res.detail}`)
+        const peerInfo = JSON.parse(res.body || '{}')
 
         const { error } = await admin.from('vpn_device_peers').insert({
           device_id:         device.id,

@@ -1,6 +1,7 @@
 import { createAdminClient, createServerSupabaseClient } from '@/lib/supabase/server'
 import { createClient } from '@supabase/supabase-js'
 import { stripe } from '@/lib/stripe'
+import { relayToNode } from '@/lib/node-relay'
 import { NextRequest, NextResponse } from 'next/server'
 import type { Database } from '@/types/database.types'
 
@@ -56,53 +57,38 @@ export async function DELETE(req: NextRequest) {
   }>
 
   const { data: legacyPeersRaw } = await (admin.from('vpn_device_peers') as any)
-    .select('peer_name, server:vpn_servers(api_url, api_secret)')
+    .select('peer_name, server:vpn_servers(id, api_url, api_secret)')
     .eq('user_id', uid)
   const legacyPeers = (legacyPeersRaw ?? []) as Array<{
     peer_name: string | null
-    server: { api_url: string; api_secret: string | null } | null
+    server: { id: string; api_url: string; api_secret: string | null } | null
   }>
 
   // ── 2) 节点侧：摘 AWG peer + sing-box 用户 ────────────────────────
   const nodeTasks: Promise<unknown>[] = []
 
   for (const srv of servers) {
-    if (!srv.api_url || !srv.api_secret) continue
-    const headers = { 'Content-Type': 'application/json', 'X-API-Secret': srv.api_secret }
-
     for (const dev of devices) {
-      // AWG：按公钥移除（ensure-peer 建的那条）
+      // AWG：按公钥移除（ensure-peer 建的那条）——经 Oracle 中转
       if (srv.awg_enabled !== false && dev.public_key) {
-        nodeTasks.push(fetch(`${srv.api_url}/peers/remove`, {
-          method: 'POST', headers,
-          body: JSON.stringify({ public_key: dev.public_key }),
-          signal: AbortSignal.timeout(8000),
-        }))
+        nodeTasks.push(relayToNode(srv, 'POST', '/peers/remove', { public_key: dev.public_key }))
       }
       // sing-box：按用户名移除（与 ensure 时同名 ms-<deviceId>）
       if (srv.sb_enabled) {
-        nodeTasks.push(fetch(`${srv.api_url}/singbox/user/remove`, {
-          method: 'POST', headers,
-          body: JSON.stringify({ name: `ms-${dev.id}` }),
-          signal: AbortSignal.timeout(8000),
-        }))
+        nodeTasks.push(relayToNode(srv, 'POST', '/singbox/user/remove', { name: `ms-${dev.id}` }))
       }
     }
   }
 
-  // 历史台账里按 peer_name 建的 peer（老版本 /api/devices 路径）
+  // 历史台账里按 peer_name 建的 peer（老版本 /api/devices 路径）——经 Oracle 中转
   for (const p of legacyPeers) {
-    const apiUrl = p.server?.api_url
-    const secret = p.server?.api_secret
-    if (!apiUrl || !secret || !p.peer_name) continue
-    nodeTasks.push(fetch(`${apiUrl}/peers/${encodeURIComponent(p.peer_name)}`, {
-      method: 'DELETE', headers: { 'X-API-Secret': secret },
-      signal: AbortSignal.timeout(8000),
-    }))
+    const srv = p.server
+    if (!srv?.id || !p.peer_name) continue
+    nodeTasks.push(relayToNode(srv, 'DELETE', `/peers/${encodeURIComponent(p.peer_name)}`))
   }
 
   const nodeResults = await Promise.allSettled(nodeTasks)
-  const nodeFailed  = nodeResults.filter(r => r.status === 'rejected').length
+  const nodeFailed  = nodeResults.filter(r => r.status === 'rejected' || (r.status === 'fulfilled' && !(r.value as any)?.ok)).length
 
   // ── 3) 释放内网 IP 回池（ip_pool.device_id 置空，供后续设备复用）──
   await Promise.allSettled(

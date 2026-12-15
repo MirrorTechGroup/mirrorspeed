@@ -11,6 +11,9 @@
  */
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { relayToNode } from '@/lib/node-relay'
+
+const sj = (s: string) => { try { return JSON.parse(s) } catch { return null } }
 
 export const dynamic = 'force-dynamic'
 export const runtime  = 'nodejs'
@@ -62,16 +65,14 @@ async function collect(req: NextRequest) {
   const rows = await Promise.all((servers ?? []).map(async (srv: any) => {
     const base = { server_id: srv.id, captured_at, ...bucket }
     const down = { ...base, online_total: 0, online_paid: 0, online_free: 0, online_super: 0, reachable: false }
-    if (!srv.api_url || !srv.api_secret) return down
     try {
-      const headers = { 'X-API-Secret': srv.api_secret }
       const [statsR, peersR] = await Promise.all([
-        fetch(`${srv.api_url}/stats`, { headers, signal: AbortSignal.timeout(8000) }),
-        fetch(`${srv.api_url}/peers`, { headers, signal: AbortSignal.timeout(8000) }),
+        relayToNode(srv, 'GET', '/stats', undefined, 10000),
+        relayToNode(srv, 'GET', '/peers', undefined, 10000),
       ])
       if (!peersR.ok) return down
-      const stats = statsR.ok ? await statsR.json() : null
-      const peers: any[] = await peersR.json()
+      const stats = statsR.ok ? sj(statsR.body) : null
+      const peers: any[] = sj(peersR.body) ?? []
       const t = Date.now()
 
       let total = 0, paid = 0, free = 0, sup = 0
