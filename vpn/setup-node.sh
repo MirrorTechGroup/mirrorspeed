@@ -15,7 +15,7 @@
 # │ 3. 能出站访问 Supabase/Oracle(cms.mirrorspeed.com)/sing-box.app（装包+对账）。│
 # │ 4. 仓库克隆到 /opt/mirrorspeed（ms-usersync/bandwidth 单元按此路径写死）。     │
 # │ 关于 :8443：默认 --lockdown on → 入站只放 Oracle(141.147.9.60)+本机。注册到   │
-# │    DB 后 Vercel 经 Oracle 中转下发(#4)，无需公网直连；SSH 在 :22 不受影响。    │
+# │    DB 后 Vercel 经 Oracle 中转下发(#4)，无需公网直连；SSH 端口自动探测放行(非 :22 如 22022 也安全)。    │
 # │ 跑完：把打印的 INSERT SQL 贴到 Supabase 执行 → 本机 systemctl start           │
 # │    ms-usersync.service 做首轮对账（注册前上游不认本节点密钥，首轮失败正常）。 │
 # └──────────────────────────────────────────────────────────────────────────┘
@@ -352,6 +352,17 @@ if [[ "$LOCKDOWN" == "on" ]]; then
 else
   RULE_8443="tcp dport 8443 ct state new limit rate 30/minute burst 20 packets accept   # vpn-api: 开放+限速防爆破"
 fi
+# SSH 端口自动探测：取 sshd 实际监听端口 + 当前会话端口（SSH_CONNECTION 第4段）。
+# 关键：非 :22 节点（如 SG02=22022）若只放 :22，policy drop 会在防火墙生效后把 SSH 锁死。
+SSH_PORTS=$( { sshd -T 2>/dev/null | awk '/^port /{print $2}'; printf '%s\n' "${SSH_CONNECTION##* }"; } | grep -E '^[0-9]+$' | sort -un )
+[[ -z "$SSH_PORTS" ]] && SSH_PORTS=22
+SSH_RULES=""
+for _p in $SSH_PORTS; do
+  SSH_RULES="${SSH_RULES}        tcp dport ${_p} ct state new limit rate 5/minute burst 10 packets accept
+"
+done
+info "SSH 放行端口（自动探测）：$(echo $SSH_PORTS | tr '\n' ' ')"
+
 cat > /etc/nftables.conf <<NFT
 #!/usr/sbin/nft -f
 flush ruleset
@@ -369,8 +380,8 @@ table inet enterprise-fw {
         ip  protocol icmp icmp type { echo-request, echo-reply, destination-unreachable, time-exceeded } accept
         ip6 nexthdr ipv6-icmp accept
 
-        # SSH 运维（限速防爆破）
-        tcp dport 22 ct state new limit rate 5/minute burst 10 packets accept
+        # SSH 运维（自动探测端口，限速防爆破）
+${SSH_RULES}
 
         # HTTP 80（certbot 续期 http-01；standalone 续期窗口要用）
         tcp dport 80 ct state new accept
