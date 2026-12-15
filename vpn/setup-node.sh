@@ -294,9 +294,14 @@ fi
 # ════════════════════════════════════════════════════════════════════════
 step "4/10 管理 API vpn-api(:8443, per-node 密钥, 直连 TLS)"
 # ════════════════════════════════════════════════════════════════════════
-[[ -f "$SCRIPT_DIR/vpn-api/main.py" ]] || { err "缺少 $SCRIPT_DIR/vpn-api/main.py（git pull 到含合并版 main.py 的版本）"; exit 1; }
+# 注意：用仓库根的合并版 $REPO_ROOT/vpn-api/main.py（含 /singbox/users/sync + /node/snapshot），
+# 不是 $SCRIPT_DIR/vpn-api/main.py（旧分叉，缺 users/sync，会让全量对账的本地 POST 404）。
+# clone 到 /opt/mirrorspeed 时该文件本就在 $VPNAPI_DIR，cp_safe 同文件自动跳过。
+MAIN_SRC="$REPO_ROOT/vpn-api/main.py"
+[[ -f "$MAIN_SRC" ]] || { err "缺少 $MAIN_SRC（git pull 到含合并版 main.py 的版本）"; exit 1; }
+grep -q 'singbox/users/sync' "$MAIN_SRC" || { err "$MAIN_SRC 缺 /singbox/users/sync 路由（分叉了？）"; exit 1; }
 mkdir -p "$VPNAPI_DIR"
-cp_safe "$SCRIPT_DIR/vpn-api/main.py" "$VPNAPI_DIR/main.py"; chmod 644 "$VPNAPI_DIR/main.py"
+cp_safe "$MAIN_SRC" "$VPNAPI_DIR/main.py"; chmod 644 "$VPNAPI_DIR/main.py"
 [[ -d "$VENV_DIR" ]] || python3 -m venv "$VENV_DIR"
 "$VENV_DIR/bin/pip" install --quiet --upgrade pip >/dev/null 2>&1 || true
 "$VENV_DIR/bin/pip" install --quiet fastapi "uvicorn[standard]" python-dotenv psutil
@@ -491,6 +496,7 @@ step "10/10 自检 + 注册信息"
 P=0;F=0; chk(){ local l="$1"; shift; if "$@" &>/dev/null; then info "PASS $l"; P=$((P+1)); else err "FAIL $l"; F=$((F+1)); fi; }
 chk "sing-box 运行"        systemctl is-active --quiet sing-box
 chk "vpn-api 运行"         systemctl is-active --quiet vpn-api
+chk "vpn-api 合并版(users/sync)" bash -c "grep -q 'singbox/users/sync' '$VPNAPI_DIR/main.py'"
 chk "nftables 已加载"      bash -c 'nft list table inet enterprise-fw >/dev/null'
 chk "ms_singbox redirect"  bash -c 'nft list table inet ms_singbox >/dev/null'
 chk "BBR"                  bash -c '[[ $(sysctl -n net.ipv4.tcp_congestion_control) == bbr ]]'
