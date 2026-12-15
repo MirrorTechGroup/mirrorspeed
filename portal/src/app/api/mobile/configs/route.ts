@@ -22,6 +22,7 @@ const DEFAULT_FORCE_PROXY_DOMAINS = [
 
 interface ServerRow {
   id:           string
+  name:         string | null   // DB 内部代号(DK01/US01…大写)，用于加速灰度名单匹配
   display_name: string
   flag_emoji:   string | null
   location:     string | null
@@ -134,7 +135,7 @@ export async function GET(req: NextRequest) {
 
   // ── 所有活跃服务器（无需 api_secret：configs 不再 provisioning）──
   const { data: serversRaw } = await (admin.from('vpn_servers') as any)
-    .select(`id, display_name, flag_emoji, location, endpoint, port, public_key, port_secret, api_url,
+    .select(`id, name, display_name, flag_emoji, location, endpoint, port, public_key, port_secret, api_url,
              awg_jc, awg_jmin, awg_jmax, awg_s1, awg_s2, awg_h1, awg_h2, awg_h3, awg_h4,
              cf_relay_url, active_peers, max_peers, load_percent, status,
              sb_enabled, awg_enabled, reality_pbk, reality_sid, reality_sni, reality_port,
@@ -175,6 +176,29 @@ export async function GET(req: NextRequest) {
     try { const { address } = await dnsLookup(host, { family: 4 }); endpointIp.set(host, address) } catch { /* keep */ }
   }))
 
+  // ── 入站加速灰度（mux+brutal / hy2 带宽）───────────────────────────────
+  // 仅对 app_config.key='singbox_accel' 名单里的节点(按 vpn_servers.name)下发，按 tier 给带宽。
+  // 空/缺/坏 → 不下发(= 现状)。金丝雀: {"servers":["DK01"],"mux":{...},"bw":{"free":{...},"paid":{...}}}。
+  // 扩面/调参/回退改这行配置即可，无需发版(同 force_proxy_domains 模式)。客户端入站需已对开 mux。
+  let accel: { set: Set<string>; mux: any; bw: { up: number; down: number } | null } | null = null
+  try {
+    const { data: ac } = await (admin.from('app_config') as any)
+      .select('value').eq('key', 'singbox_accel').single()
+    const raw = (ac as any)?.value
+    if (typeof raw === 'string' && raw.trim()) {
+      const j = JSON.parse(raw)
+      const names: string[] = Array.isArray(j.servers) ? j.servers.map((s: any) => String(s)) : []
+      if (names.length) {
+        const tierBw = isPaidUser ? j.bw?.paid : j.bw?.free
+        accel = {
+          set: new Set(names),
+          mux: j.mux ?? { protocol: 'h2mux', max_connections: 4, min_streams: 4, padding: false },
+          bw: (tierBw && tierBw.up > 0 && tierBw.down > 0) ? { up: tierBw.up, down: tierBw.down } : null,
+        }
+      }
+    }
+  } catch { /* 配置缺失/坏 → 不下发 */ }
+
   // ── 逐设备组装：确保设备密钥/IP，再用它生成各节点配置 ──────
   const result = await Promise.all(devices.map(async dev => {
     const crypto = await ensureDeviceCrypto(admin, dev.id)
@@ -206,6 +230,8 @@ export async function GET(req: NextRequest) {
       // singbox：sb_enabled 节点下发(新客户端优先用)。严格对齐客户端 SingboxPremium.fromJson：
       //   uuid/hy2_password 在顶层；键名 hysteria2/reality/ws；参数名 ports/obfs_password/
       //   public_key/short_id/host。老客户端不认识此字段会忽略，继续用 wg_conf。
+      // 该节点是否在加速灰度名单内（按 DB name，如 DK01）。
+      const useAccel = !!(accel && srv.name && accel.set.has(srv.name))
       const singbox = srv.sb_enabled ? {
         uuid:         crypto.sbUuid,
         hy2_password: crypto.hy2Password,
@@ -214,6 +240,8 @@ export async function GET(req: NextRequest) {
           port:          srv.hy2_port,
           ports:         (srv.hy2_hop_min && srv.hy2_hop_max) ? `${srv.hy2_hop_min}-${srv.hy2_hop_max}` : null,
           obfs_password: srv.hy2_obfs ?? null,   // null/空 = 不加混淆
+          // 加速灰度：按 tier 下发 hy2 带宽(= 固定速率 brutal 式 CC)。客户端「抗丢包加速」开关可本地关。
+          ...(useAccel && accel!.bw ? { up_mbps: accel!.bw.up, down_mbps: accel!.bw.down } : {}),
         } : null,
         reality: (srv.reality_pbk) ? {
           server:     relayHost,
@@ -222,6 +250,15 @@ export async function GET(req: NextRequest) {
           short_id:   srv.reality_sid ?? '',
           sni:        srv.reality_sni || 'www.microsoft.com',
           // flow 不下发（已去掉 vision flow，兼容性最好）
+          // 加速灰度：下发 multiplex(+brutal)。键名对齐客户端 MuxParams.fromJson。节点入站须已对开 mux。
+          ...(useAccel ? { multiplex: {
+            enabled: true,
+            protocol:        accel!.mux.protocol ?? 'h2mux',
+            max_connections: accel!.mux.max_connections ?? 4,
+            min_streams:     accel!.mux.min_streams ?? 4,
+            padding:         accel!.mux.padding ?? false,
+            ...(accel!.bw ? { brutal_up_mbps: accel!.bw.up, brutal_down_mbps: accel!.bw.down } : {}),
+          } } : {}),
         } : null,
         // ws(超级层)阶段2：cf_host 非空才下发
         ws: (srv.cf_host) ? {
