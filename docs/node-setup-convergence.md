@@ -86,7 +86,8 @@ setup-node.sh  --mode fresh|existing  [--country DE --name FRA01 ...]
    - **建议**：节点停止直写 Supabase；由 **Oracle 采集器**把 status/负载**反向写回** Supabase（或 portal 读 Oracle）。彻底去掉节点→Supabase 直连，省额度 + 收口。→ 退役 11。
 2. **上行限速**：当前只限下行（用户感知速度）。是否也限上行（eth0 egress 按 mark）？**建议**：暂不，下行足够区分体验。
 3. **:8443 收口**（#1-C）：锁成仅 Oracle 可达需要先做 #1-B（Vercel→Oracle 中转，否则断 Vercel 直连）。脚本里留**开关**，默认关，B 做完再开。
-4. **hy2 跳变段统一**：现网 7 台 `50000-60000`、us02 `30000-49999`。**建议**：定死标准段 `50000-60000`，existing 模式把 us02 对齐(改 DB `hy2_hop_min/max` + 节点 nft redirect 段 + 重启 `ms-singbox-nft`；客户端下次拉配置自动跟上)。(08 的 AWG 时间派生跳变已判遗留弃用。)
+4. **hy2 跳变段统一**：标准段定为 `50000-60000`。**✅ 已全量统一(2026-12-15)**：us02 从 `30000-49999` 对齐——改 `/etc/sing-box/nftables.nft` 的 redirect 段 + 改 DB `hy2_hop_min/max`，8 台全 `50000-60000`。(08 的 AWG 时间派生跳变已判遗留弃用。)
+   - **坑(待在 setup-node.sh 修)**:`ms-singbox-nft.service` 的 `nft -f /etc/sing-box/nftables.nft` **不 flush**,单独 `systemctl restart ms-singbox-nft` 会**重复添加** redirect 规则。平时靠 nftables.service 的 `flush ruleset` 兜底才不重复;但单独重启本 unit 会累加。**修法**:nftables.nft 开头加 `table inet ms_singbox {}` + `delete table inet ms_singbox`(预建空表再删,保证 delete 不报错)使 `nft -f` 幂等。
 5. **AWG 彻底移除(含端口跳变残骸)**：存量节点上的 awg0 / 09-ratelimit / **AWG 端口跳变 DNAT** 残骸是否在 existing 模式里**主动清理**？实测 DE02 仍挂着老的 `udp dport 37459/45543/... redirect to :51820`(08/awg-port-rotate 的死规则)。**建议**:清理(停 awg、删 tc、删这些 DNAT、留 nft 基础 + hy2 的 50000-60000 redirect)，避免混淆。
 6. **客户端 AWG 死代码退役**：`client/lib/services/port_hopping.dart`(AWG HMAC 时间派生端口,配 `awg-port-rotate.sh`+`/etc/wireguard/.port-secret`)在纯 sing-box 下已不用；hy2 跳变走 `singbox_premium.dart` 的 `server_ports`。**建议**:随 AWG 一起删(确认无引用后)。
 
