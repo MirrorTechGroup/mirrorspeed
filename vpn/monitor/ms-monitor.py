@@ -23,9 +23,11 @@ import json
 import os
 import ssl
 import sys
+import sqlite3
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -57,6 +59,9 @@ POLL_SEC = int(ENV.get("MONITOR_POLL_SEC") or os.getenv("MONITOR_POLL_SEC") or "
 SERVERS_REFRESH_SEC = int(ENV.get("MONITOR_SERVERS_REFRESH_SEC") or "300")
 STATE_FILE = ENV.get("MONITOR_STATE_FILE") or os.getenv("MONITOR_STATE_FILE") or "/var/lib/ms-monitor/state.json"
 ACTIVE_WINDOW = 86400  # 24h
+# 本地时序库(每 POLL_SEC 落一行/节点),供 /history 按需只读。全在 Oracle 本地,不碰 Supabase。
+HISTORY_DB = ENV.get("MONITOR_HISTORY_DB") or os.getenv("MONITOR_HISTORY_DB") or "/var/lib/ms-monitor/history.db"
+HISTORY_RETAIN_DAYS = int(ENV.get("MONITOR_HISTORY_RETAIN_DAYS") or os.getenv("MONITOR_HISTORY_RETAIN_DAYS") or "14")
 
 if not SUPABASE_URL or not SERVICE_KEY:
     print("[monitor] SUPABASE_URL / SUPABASE_SERVICE_KEY missing in conf", file=sys.stderr)
@@ -278,6 +283,132 @@ def _save_state():
     os.replace(tmp, STATE_FILE)
 
 
+# ── 本地时序(SQLite) ─────────────────────────────────────────────────────────
+# 每 POLL_SEC 把各节点当前指标落一行;/history 按需读(没人查就不读)。纯 Oracle 本地,零 Supabase 背景负载。
+_HLOCK = threading.Lock()
+
+
+def _history_conn():
+    os.makedirs(os.path.dirname(HISTORY_DB), exist_ok=True)
+    c = sqlite3.connect(HISTORY_DB, timeout=10)
+    c.execute("PRAGMA journal_mode=WAL")
+    c.execute("PRAGMA synchronous=NORMAL")
+    return c
+
+
+def _history_init():
+    try:
+        with _history_conn() as c:
+            c.execute("""create table if not exists samples(
+                ts integer not null, node text not null, ok integer not null,
+                cpu real, mem real, disk real, load1 real, rx real, tx real,
+                conns integer, users integer, ips integer, paid integer, free integer)""")
+            c.execute("create index if not exists idx_samples_node_ts on samples(node, ts)")
+            c.execute("create index if not exists idx_samples_ts on samples(ts)")
+        print(f"[monitor] history db ready: {HISTORY_DB} (retain {HISTORY_RETAIN_DAYS}d)", file=sys.stderr)
+    except Exception as e:
+        print(f"[monitor] history init failed: {e}", file=sys.stderr)
+
+
+def _history_write(now):
+    def _i(x):
+        try: return int(x)
+        except Exception: return None
+    def _f(x):
+        try: return round(float(x), 2)
+        except Exception: return None
+    rows = []
+    with _LOCK:
+        for name, node in _STATE.items():
+            snap = node.get("snap") or {}
+            host = snap.get("host") or {}
+            sb = snap.get("singbox") or {}
+            obt = sb.get("online_by_tier") or {}
+            rows.append((int(now), name, 1 if node.get("ok") else 0,
+                _f(host.get("cpu_percent")), _f(host.get("mem_percent")), _f(host.get("disk_percent")),
+                _f(host.get("load_1m")), _f(host.get("net_rx_mbps")), _f(host.get("net_tx_mbps")),
+                _i(sb.get("online_connections")), _i(sb.get("online_users")), _i(sb.get("online_ips")),
+                _i((obt.get("paid") or {}).get("ips")), _i((obt.get("free") or {}).get("ips"))))
+    if not rows:
+        return
+    try:
+        with _HLOCK, _history_conn() as c:
+            c.executemany("insert into samples(ts,node,ok,cpu,mem,disk,load1,rx,tx,conns,users,ips,paid,free) "
+                          "values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    except Exception as e:
+        print(f"[monitor] history write failed: {e}", file=sys.stderr)
+
+
+def _history_prune(now):
+    try:
+        with _HLOCK, _history_conn() as c:
+            c.execute("delete from samples where ts < ?", (int(now - HISTORY_RETAIN_DAYS * 86400),))
+    except Exception as e:
+        print(f"[monitor] history prune failed: {e}", file=sys.stderr)
+
+
+def _history_query(node, hours, bucket):
+    since = int(time.time() - hours * 3600)
+    bucket = max(60, min(bucket, 86400))
+    out = []
+    def rd(x, n=1): return None if x is None else round(x, n)
+    try:
+        with _history_conn() as c:
+            cur = c.execute(
+                "select (ts/?)*? as b, avg(cpu),avg(mem),avg(disk),avg(load1),avg(rx),avg(tx),"
+                "avg(conns),avg(users),avg(ips),avg(paid),avg(free),avg(ok) "
+                "from samples where node=? and ts>=? group by b order by b",
+                (bucket, bucket, node, since))
+            for r in cur.fetchall():
+                out.append({"t": int(r[0]), "cpu": rd(r[1]), "mem": rd(r[2]), "disk": rd(r[3]),
+                            "load1": rd(r[4]), "rx": rd(r[5], 2), "tx": rd(r[6], 2),
+                            "conns": rd(r[7]), "users": rd(r[8]), "ips": rd(r[9]),
+                            "paid": rd(r[10]), "free": rd(r[11]), "up": rd(r[12], 2)})
+    except Exception as e:
+        print(f"[monitor] history query failed: {e}", file=sys.stderr)
+    return out
+
+
+def _history_scanner(node, hours, bucket):
+    # 扫描探针(latency/loss/alive)来自 Supabase node_health_checks,仅 /history 被调用时按需查。
+    sid = None
+    with _LOCK:
+        for s in _SERVERS:
+            if s.get("name") == node:
+                sid = s.get("id"); break
+    if not sid:
+        return []
+    import calendar
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - hours * 3600))
+    try:
+        rows = _supabase_get(f"/rest/v1/node_health_checks?server_id=eq.{sid}&checked_at=gte.{since}"
+                             f"&select=checked_at,protocol,alive,latency_ms,loss_pct&order=checked_at.asc")
+    except Exception as e:
+        print(f"[monitor] scanner query failed: {e}", file=sys.stderr)
+        return []
+    bucket = max(60, min(bucket, 86400))
+    agg = {}
+    for r in rows or []:
+        try:
+            t = calendar.timegm(time.strptime((r.get("checked_at") or "")[:19], "%Y-%m-%dT%H:%M:%S"))
+        except Exception:
+            continue
+        a = agg.setdefault((t // bucket) * bucket, {"lat": [], "loss": [], "alive": []})
+        if r.get("latency_ms") is not None and r.get("alive"):
+            a["lat"].append(float(r["latency_ms"]))
+        if r.get("loss_pct") is not None:
+            a["loss"].append(float(r["loss_pct"]))
+        a["alive"].append(1 if r.get("alive") else 0)
+    out = []
+    for b in sorted(agg):
+        a = agg[b]
+        out.append({"t": b,
+                    "latency_ms": round(sum(a["lat"]) / len(a["lat"]), 1) if a["lat"] else None,
+                    "loss_pct": round(sum(a["loss"]) / len(a["loss"]), 2) if a["loss"] else None,
+                    "alive": round(sum(a["alive"]) / len(a["alive"]), 2) if a["alive"] else None})
+    return out
+
+
 def _poll_one(srv):
     name = srv["name"]
     api = srv["api_url"].rstrip("/")
@@ -310,9 +441,13 @@ def _poll_one(srv):
         return name, False, str(e)[:120]
 
 
+_LAST_PRUNE = 0.0
+
+
 def _poll_loop():
     global _SERVERS_TS, _USERS_TS, _USERLIST_TS
     _load_state()
+    _history_init()
     while True:
         try:
             if time.time() - _SERVERS_TS > SERVERS_REFRESH_SEC or not _SERVERS:
@@ -328,6 +463,12 @@ def _poll_loop():
                     ok = sum(1 for f in as_completed(futs, timeout=POLL_SEC) if f.result()[1])
                 print(f"[monitor] polled {len(srvs)} nodes, ok={ok}", file=sys.stderr)
             _save_state()
+            now = time.time()
+            _history_write(now)
+            global _LAST_PRUNE
+            if now - _LAST_PRUNE > 3600:      # 每小时清一次过期时序
+                _history_prune(now)
+                _LAST_PRUNE = now
         except Exception as e:
             print(f"[monitor] poll loop error: {e}", file=sys.stderr)
         time.sleep(POLL_SEC)
@@ -473,6 +614,30 @@ class Handler(BaseHTTPRequestHandler):
                         "err": _USERS.get("err", ""),
                         "users": list(_USERS.get("list") or []),
                     })
+            return
+        if path == "/history":
+            # 每节点近 N 小时分时时序(资源/在线 来自 Oracle 本地库;扫描 latency/loss 按需查 Supabase)。
+            # 鉴权=MONITOR_READ_TOKEN。仅被调用时才读,没人查就不读。
+            if not self._authed():
+                self._send(401, {"error": "unauthorized"})
+                return
+            q = urllib.parse.parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+            node = (q.get("node") or [""])[0]
+            if not node:
+                self._send(400, {"error": "node required (?node=JP01)"})
+                return
+            try:
+                hours = min(max(int((q.get("hours") or ["168"])[0] or 168), 1), 336)
+                bucket = int((q.get("bucket") or ["900"])[0] or 900)
+            except ValueError:
+                self._send(400, {"error": "bad hours/bucket"})
+                return
+            include = (q.get("include") or ["all"])[0]
+            resp = {"node": node, "hours": hours, "bucket_sec": max(60, min(bucket, 86400)),
+                    "resource": _history_query(node, hours, bucket)}
+            if include in ("all", "scanner"):
+                resp["scanner"] = _history_scanner(node, hours, bucket)
+            self._send(200, resp)
             return
         self._send(404, {"error": "not found"})
 
