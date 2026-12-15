@@ -183,7 +183,7 @@ export async function GET(req: NextRequest) {
   let accel: { set: Set<string>; mux: any; bw: { up: number; down: number } | null } | null = null
   try {
     const { data: ac } = await (admin.from('app_config') as any)
-      .select('value').eq('key', 'singbox_accel').single()
+      .select('value').eq('key', 'singbox_accel').maybeSingle()
     const raw = (ac as any)?.value
     if (typeof raw === 'string' && raw.trim()) {
       const j = JSON.parse(raw)
