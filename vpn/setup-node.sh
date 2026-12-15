@@ -239,8 +239,11 @@ mkdir -p /etc/sing-box
 if [[ "$MODE" == "existing" && -f "$SB_CONF" ]]; then
   warn "existing 模式：检测到已有 $SB_CONF —— 【不重写】（绝不重生 reality 密钥 / 不动用户）。"
   # 仅读少量参数用于端口跳变/防火墙对齐；reality 密钥一律沿用 DB 现值，不输出 SQL。
-  REALITY_PORT=$(jq -r '.inbounds[]|select(.type=="vless").listen_port // 443' "$SB_CONF" 2>/dev/null || echo 443)
-  HY2_PORT=$(jq -r '.inbounds[]|select(.type=="hysteria2").listen_port // 18443' "$SB_CONF" 2>/dev/null || echo 18443)
+  # 注意 jq 优先级：'.inbounds[]|select(..).listen_port // D' 会对【每个】inbound 应用 // 回退，
+  # 多 inbound 时非匹配项也吐出 D → "443\n443"，带进 nft 会语法炸。用 [...][0] 先取数组首元素，
+  # 回退只应用一次，保证单行输出。
+  REALITY_PORT=$(jq -r '[.inbounds[]|select(.type=="vless").listen_port][0] // 443' "$SB_CONF" 2>/dev/null || echo 443)
+  HY2_PORT=$(jq -r '[.inbounds[]|select(.type=="hysteria2").listen_port][0] // 18443' "$SB_CONF" 2>/dev/null || echo 18443)
 else
   [[ -n "$CERT" && -f "$CERT" ]] || { err "无可用证书（$CERT），无法配置 hy2 TLS"; exit 1; }
   info "生成 reality 密钥对 / short_id / hy2 obfs / 测试凭证 ..."
