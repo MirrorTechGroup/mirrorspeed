@@ -512,8 +512,10 @@ VALUES
 SQLOUT
 chmod 600 "$REG_SQL"
 info "注册 SQL 已写入 $REG_SQL（含密钥，chmod600）。回取：sudo cat $REG_SQL"
+# stdout 只打印脱敏版（api_secret / 测试凭证 以占位符代替）。真值只在 $REG_SQL 里，避免被 ssh
+# 流式日志/终端记录捕获。要粘进 Supabase 的完整 SQL 从文件取：sudo cat $REG_SQL
 cat <<OUT
-╔══════════════════ 注册到 Portal（Supabase SQL Editor 粘贴执行）══════════════════╗
+╔══════════════════ 注册到 Portal（完整 SQL 在节点：sudo cat $REG_SQL）══════════════════╗
 INSERT INTO vpn_servers
   (name, display_name, country_code, flag_emoji, location, is_active, sort_order,
    endpoint, port, public_key, api_url, api_secret,
@@ -522,17 +524,15 @@ INSERT INTO vpn_servers
    hy2_port, hy2_obfs, hy2_hop_min, hy2_hop_max)
 VALUES
   ('${NODE_NAME}', '${DISPLAY}', '${COUNTRY}', '${FLAG}', '${LOCATION}', true, ${SORT},
-   '${DOMAIN}', ${REALITY_PORT}, '', '${API_URL}', '${VPN_API_SECRET}',
+   '${DOMAIN}', ${REALITY_PORT}, '', '${API_URL}', '<API_SECRET — 见 '"$REG_SQL"'>',
    true, false,
    '${REALITY_PBK}', '${REALITY_SID}', '${REALITY_SNI}', ${REALITY_PORT},
-   ${HY2_PORT}, '${HY2_OBFS}', ${HOP_MIN}, ${HOP_MAX});
+   ${HY2_PORT}, '<HY2_OBFS — 见 '"$REG_SQL"'>', ${HOP_MIN}, ${HOP_MAX});
 ╚════════════════════════════════════════════════════════════════════════════════╝
 
-  测试凭证（手动验证用；正式由 vpn-api 按用户下发）：
-    VLESS UUID = ${TEST_UUID}
-    hy2 密码   = ${TEST_HY2PW}
+  测试凭证（手动验证用，含密钥 → 不打印到 stdout；需要时查：VLESS UUID 在 /etc/sing-box/config.json，hy2 测试密码同）
   自检：${P} 通过 / ${F} 失败
-  ⚠ 含密钥，复制到安全处，勿提交进 git。
+  ⚠ $REG_SQL 含密钥：复制到安全处、勿提交 git、勿贴进公开渠道。
 OUT
 else
 cat <<OUT
