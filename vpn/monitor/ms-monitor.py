@@ -18,6 +18,7 @@
 配置:/etc/mirrorspeed/sync-servers.env(复用 SUPABASE_URL/SUPABASE_SERVICE_KEY)
       + MONITOR_READ_TOKEN(只读接口 token)。可选 MONITOR_LISTEN/MONITOR_POLL_SEC。
 """
+import hashlib
 import json
 import os
 import ssl
@@ -70,6 +71,12 @@ _NOVERIFY.verify_mode = ssl.CERT_NONE
 
 USERS_REFRESH_SEC = int(ENV.get("MONITOR_USERS_REFRESH_SEC") or os.getenv("MONITOR_USERS_REFRESH_SEC") or "300")
 
+# ── 名单分发(Oracle 当中转):本机拉 1 次 portal /api/node/users(已解密全量),缓存后扇给各节点。
+# 省掉"每节点各自直连 Supabase/Vercel 拉全表"的 N 倍 egress。节点带 ETag,没变回 304 近乎零传输。
+PORTAL_USERS_URL = ENV.get("PORTAL_USERS_URL") or os.getenv("PORTAL_USERS_URL") or "https://mirrorspeed.com/api/node/users"
+PORTAL_USERS_SECRET = ENV.get("PORTAL_USERS_SECRET") or os.getenv("PORTAL_USERS_SECRET") or ""  # 一个有效节点 X-API-Secret,供本机拉 Vercel
+USERLIST_REFRESH_SEC = int(ENV.get("MONITOR_USERLIST_REFRESH_SEC") or os.getenv("MONITOR_USERLIST_REFRESH_SEC") or "600")
+
 _LOCK = threading.Lock()
 # node_name -> {"meta":{...}, "snap":{...}, "ok":bool, "ts":epoch, "err":str, "seen":{user:last_epoch}}
 _STATE = {}
@@ -78,6 +85,9 @@ _SERVERS_TS = 0.0
 # 用户/套餐汇总(Oracle 直接查 Supabase,不经 Vercel)。
 _USERS = {"summary": {}, "list": [], "ts": 0.0, "err": ""}
 _USERS_TS = 0.0
+# 全量名单缓存(代理 portal /api/node/users 的原始响应体 + ETag),供 GET /node/users 分发。
+_USERLIST = {"body": b"", "etag": "", "ts": 0.0, "err": "", "count": 0}
+_USERLIST_TS = 0.0
 
 
 def _http_json(url, headers=None, timeout=8, insecure=False):
@@ -155,6 +165,44 @@ def _refresh_users():
         print(f"[monitor] refresh_users error: {e}", file=sys.stderr)
 
 
+def _refresh_userlist():
+    """代理拉取 portal /api/node/users(已解密全量名单)并缓存 body+ETag。失败保留上一次好数据。
+    让 Supabase/Vercel 只被本机拉 1 次,而不是每节点各拉一次。"""
+    global _USERLIST, _USERLIST_TS
+    # 拉 Vercel 需要一个有效节点 X-API-Secret：优先 env，否则复用已缓存的任一节点 api_secret
+    sec = PORTAL_USERS_SECRET
+    if not sec:
+        with _LOCK:
+            sec = next((s.get("api_secret") for s in _SERVERS if s.get("api_secret")), "")
+    if not sec:
+        return
+    try:
+        req = urllib.request.Request(PORTAL_USERS_URL, headers={"X-API-Secret": sec})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            body = r.read()
+        obj = json.loads(body.decode("utf-8", "replace"))
+        cnt = len(obj.get("users") or [])
+        if cnt < 1:                      # 安全闸:空集不缓存(防上游抓取异常把名单清空)
+            raise ValueError(f"empty userlist (count={cnt})")
+        etag = hashlib.sha256(body).hexdigest()[:32]
+        with _LOCK:
+            _USERLIST = {"body": body, "etag": etag, "ts": time.time(), "err": "", "count": cnt}
+        _USERLIST_TS = time.time()
+    except Exception as e:
+        with _LOCK:
+            _USERLIST["err"] = str(e)[:200]
+        _USERLIST_TS = time.time()
+        print(f"[monitor] refresh_userlist error: {e}", file=sys.stderr)
+
+
+def _valid_node_secret(sec):
+    """节点拉名单的鉴权:X-API-Secret 必须是某台节点在 DB 里的 api_secret(复用已缓存的 _SERVERS)。"""
+    if not sec:
+        return False
+    with _LOCK:
+        return any(sec == s.get("api_secret") for s in _SERVERS)
+
+
 def _load_state():
     try:
         with open(STATE_FILE) as f:
@@ -218,7 +266,7 @@ def _poll_one(srv):
 
 
 def _poll_loop():
-    global _SERVERS_TS, _USERS_TS
+    global _SERVERS_TS, _USERS_TS, _USERLIST_TS
     _load_state()
     while True:
         try:
@@ -226,6 +274,8 @@ def _poll_loop():
                 _refresh_servers()
             if time.time() - _USERS_TS > USERS_REFRESH_SEC or not _USERS.get("ts"):
                 _refresh_users()
+            if time.time() - _USERLIST_TS > USERLIST_REFRESH_SEC or not _USERLIST.get("ts"):
+                _refresh_userlist()   # 自带闸:拿不到可用节点 secret 时直接返回
             srvs = list(_SERVERS)
             if srvs:
                 with ThreadPoolExecutor(max_workers=min(12, len(srvs))) as ex:
@@ -335,6 +385,34 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/healthz":
             self._send(200, {"ok": True})
+            return
+        if path == "/node/users":
+            # 节点拉全量名单(Oracle 当中转)。鉴权=节点自己的 X-API-Secret;支持 ETag/304。
+            if not _valid_node_secret(self.headers.get("X-API-Secret", "")):
+                self._send(401, {"error": "unauthorized"})
+                return
+            with _LOCK:
+                body = _USERLIST.get("body") or b""
+                etag = _USERLIST.get("etag") or ""
+                err = _USERLIST.get("err") or ""
+            if not body:
+                self._send(503, {"error": "userlist not ready", "detail": err})
+                return
+            inm = self.headers.get("If-None-Match", "").strip()
+            if inm.startswith("W/"):          # Caddy 的 gzip 会把 ETag 弱化成 W/"...",归一化
+                inm = inm[2:]
+            inm = inm.strip('"')
+            if inm and inm == etag:
+                self.send_response(304)
+                self.send_header("ETag", f'"{etag}"')
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("ETag", f'"{etag}"')
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return
         if path in ("/snapshot", "/users"):
             if not self._authed():
