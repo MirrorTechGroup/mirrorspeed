@@ -31,6 +31,12 @@ const String _kRuleSetDir = r'$RULESET_DIR';
 ///   [cnRuleSet]   中国 IP 规则集(智能分流用;为空则退化为仅按 geoip=cn 直连)
 ///   [adOnly]      true=广告受限隧道:只放行 Google 广告域名走代理,其余直连
 class SingboxConfig {
+  /// 运行在 redroid/模拟器等容器环境时置 true：强制 tun 用 gvisor(纯用户态栈,只读写 fd)。
+  /// 容器的网络命名空间里 system(内核)栈配 tun 接口会失败("configure tun interface:
+  /// Cannot create interface")——netlink 建接口/配路由受限。真机维持 false → system(高吞吐)。
+  /// 由 App 启动(main.dart)用 device_info_plus 探测后设置。
+  static bool forceGvisor = false;
+
   static const List<String> _adDomains = [
     'doubleclick.net',
     'googlesyndication.com',
@@ -197,7 +203,10 @@ class SingboxConfig {
           // TUN 协议栈：安卓 + Windows 用 system(系统/内核栈)——吞吐高。gvisor(用户态栈)在
           // Windows 上 TCP 吞吐很差(能连、大流量几乎跑不动，同一节点手机秒开、Windows 打不开)。
           // Apple(iOS/macOS)扩展里仍用 gvisor(系统栈在 NE 下不可用)。
-          'stack': (Platform.isAndroid || Platform.isWindows) ? 'system' : 'gvisor',
+          // redroid/模拟器(forceGvisor)：system 栈在容器网络命名空间里建不了接口 → 退回 gvisor。
+          'stack': forceGvisor
+              ? 'gvisor'
+              : ((Platform.isAndroid || Platform.isWindows) ? 'system' : 'gvisor'),
           // 分应用：白名单只放这些 App 进隧道；黑名单让这些 App 绕过。
           // 【仅智能模式生效】全局模式(smart=false)忽略名单，所有 App 都进隧道→全代理。
           if (smart && includePackages != null && includePackages.isNotEmpty)

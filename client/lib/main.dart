@@ -4,13 +4,32 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:app_links/app_links.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:device_info_plus/device_info_plus.dart';
 import 'env.dart';
 import 'app.dart';
+import 'vpn/singbox_config.dart';
 import 'services/ad_service.dart';
 import 'services/iap_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // redroid/模拟器等容器环境：tun 必须用 gvisor 用户态栈。system(内核)栈在容器网络命名空间
+  // 里配不了接口("configure tun interface: Cannot create interface")→ 一连就断、0 流量。
+  // 真机(isPhysicalDevice=true 且 hardware!=redroid)不受影响，维持 system(高吞吐)。启动探测一次。
+  if (!kIsWeb && Platform.isAndroid) {
+    try {
+      final a = await DeviceInfoPlugin().androidInfo;
+      final brand = a.brand.toLowerCase();
+      final mfr = a.manufacturer.toLowerCase();
+      final model = a.model.toLowerCase();
+      SingboxConfig.forceGvisor = a.hardware == 'redroid' ||
+          brand.contains('redroid') ||
+          mfr.contains('redroid') ||
+          model.contains('redroid') ||
+          !a.isPhysicalDevice;
+    } catch (_) {}
+  }
 
   await Supabase.initialize(
     url:         kSupabaseUrl,
