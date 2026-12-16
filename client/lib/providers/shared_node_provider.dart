@@ -285,7 +285,12 @@ class SharedNodeProvider extends ChangeNotifier {
 
   Future<bool> _hasGlobalIpv6() async {
     // 安卓一律让 tun 接管 ::/0，堵 IPv6 泄漏(双栈站点如 ip.sb 否则走真实 v6 绕过隧道)。
-    if (Platform.isAndroid) return true;
+    if (Platform.isAndroid) {
+      // redroid/模拟器(容器)无真实 v6：给 tun 加 v6 地址会被拒(VpnJni "Permission denied")→
+      // tun0 被拆、隧道起不来。这类环境没有 v6 可泄漏，退回纯 IPv4。见 SingboxConfig.forceGvisor。
+      if (SingboxConfig.forceGvisor) return false;
+      return true;
+    }
     try {
       final ifaces = await NetworkInterface.list(
           type: InternetAddressType.IPv6,

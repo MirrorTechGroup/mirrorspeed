@@ -583,7 +583,13 @@ class VpnProvider extends ChangeNotifier {
   /// 绕过 IPv4-only 隧道直连、泄漏真实 IP；声明后 v6 要么进隧道、要么 fail-closed，绝不泄漏。
   /// Windows/Apple 需真有可用 v6 才声明：在 IPv6 被禁用的机器上给 tun 设 v6 地址会 FATAL。
   Future<bool> _tunIpv6() async {
-    if (Platform.isAndroid) return true;
+    if (Platform.isAndroid) {
+      // redroid/模拟器(容器)网络只有 IPv4、无真实 v6：给 tun 加 v6 地址会被内核拒
+      // (VpnJni "Cannot add address: ...: Permission denied") → establish() 失败、tun0 被拆、
+      // 整条隧道起不来。这类环境本就没有 v6 可泄漏，退回纯 IPv4。真机维持声明防泄漏。
+      if (SingboxConfig.forceGvisor) return false;
+      return true;
+    }
     try {
       final ifaces = await NetworkInterface.list(
           type: InternetAddressType.IPv6,
