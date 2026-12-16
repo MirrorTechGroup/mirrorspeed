@@ -20,6 +20,23 @@
 # │    ms-usersync.service 做首轮对账（注册前上游不认本节点密钥，首轮失败正常）。 │
 # └──────────────────────────────────────────────────────────────────────────┘
 #
+# ┌─ mux + brutal 前置（强力模式 / 抗 GFW 丢包限速）──────────────────────────┐
+# │ • smux / yamux / h2mux（多路复用）是 sing-box 用户态内置，【不需要任何额外包】。│
+# │ • brutal（固定速率拥塞控制，无视丢包）需要内核模块 `brutal`（DKMS 编译）。     │
+# │   客户端【和】服务端两端都要装；服务端缺模块时，带 brutal 的客户端会在         │
+# │   "enable TCP Brutal: setsockopt ... TCP_CONGESTION brutal: no such file" 处    │
+# │   连接失败（这正是 DK01 强力模式连不上的根因）。                                │
+# │ • 本脚本 step 2 会自动装 brutal 模块（失败只告警不拦，退化为纯 mux 可用）。     │
+# │ • 内核升级后需对新内核重编 DKMS；reboot 前后请复查 `modinfo brutal`。           │
+# └──────────────────────────────────────────────────────────────────────────┘
+#
+# ┌─ SSH 收口（--ssh-lockdown，默认 off）─────────────────────────────────────┐
+# │ on 时防火墙 SSH 端口只放 CMS/Oracle 跳板机(--oracle-ip)+ --ssh-allow 额外 IP，│
+# │ 其余源在 nft 层直接 drop（握手前丢包，真正省 CPU、挡爆破）。                    │
+# │ ⚠ 开启前必须先确保跳板机能 ProxyJump 进本节点，否则防火墙一生效即锁死全队！     │
+# │   默认 off = 原行为（SSH 对世界开放 + 5/min 限速），fresh 直连装机不会自锁。    │
+# └──────────────────────────────────────────────────────────────────────────┘
+#
 # 用法（root）：仓库需克隆到 /opt/mirrorspeed（单元文件按此路径写死）：
 #   git clone <repo> /opt/mirrorspeed
 #   # 全新装机：
@@ -46,6 +63,8 @@ REALITY_PORT=443 HY2_PORT=18443
 HOP_MIN=50000 HOP_MAX=60000
 ORACLE_IP="141.147.9.60"
 LOCKDOWN="on"
+SSH_LOCKDOWN="off"     # on → SSH 端口只放 ORACLE_IP + SSH_ALLOW（见头部说明，开前须先通 ProxyJump）
+SSH_ALLOW=""           # 额外放行 SSH 的源 IP，逗号分隔（break-glass / 第二台跳板机）
 PORTAL_URL="https://mirrorspeed.com"
 ORACLE_USERS_URLS="https://cms.mirrorspeed.com/node/users"
 FREE_RATE="4mbit" PAID_RATE="20mbit"
@@ -82,6 +101,8 @@ while [[ $# -gt 0 ]]; do
     --hop-max) HOP_MAX="$2"; shift 2;;
     --oracle-ip) ORACLE_IP="$2"; shift 2;;
     --lockdown) LOCKDOWN="$2"; shift 2;;
+    --ssh-lockdown) SSH_LOCKDOWN="$2"; shift 2;;
+    --ssh-allow) SSH_ALLOW="$2"; shift 2;;
     --portal-url) PORTAL_URL="$2"; shift 2;;
     --free-rate) FREE_RATE="$2"; shift 2;;
     --paid-rate) PAID_RATE="$2"; shift 2;;
@@ -207,6 +228,23 @@ if ! command -v sing-box >/dev/null; then
   bash <(curl -fsSL https://sing-box.app/install.sh) || { err "sing-box 安装失败"; exit 1; }
 fi
 info "sing-box: $(sing-box version | head -1)"
+
+# ── tcp-brutal 内核模块（强力模式 brutal 拥塞控制）──────────────────────────
+# mux(smux/yamux/h2mux) 是用户态内置无需装；brutal 需内核模块。服务端缺模块时带
+# brutal 的客户端连接会失败（setsockopt TCP_CONGESTION brutal: no such file）。
+# 失败只告警不拦（退化为纯 mux 仍可用），避免个别内核 DKMS 编译失败阻断整机安装。
+if modinfo brutal >/dev/null 2>&1 || [[ -d /sys/module/brutal ]]; then
+  info "tcp-brutal 模块已就绪（$(modinfo -F version brutal 2>/dev/null || echo '已加载')）"
+else
+  info "安装 tcp-brutal 内核模块（DKMS）..."
+  if bash <(curl -fsSL https://tcp.hy2.sh/) >/dev/null 2>&1 && modprobe brutal 2>/dev/null; then
+    echo brutal > /etc/modules-load.d/tcp-brutal.conf
+    info "tcp-brutal 安装并加载成功，已设开机自载"
+  else
+    warn "tcp-brutal 安装/加载失败（内核=$(uname -r)）——强力模式将退化为纯 mux 无 brutal。"
+    warn "  修复：确认 linux-headers-\$(uname -r) 可装；内核刚升级需先 reboot 再重跑本脚本。"
+  fi
+fi
 
 CERT="" KEY=""
 if [[ -n "$DOMAIN" ]]; then
@@ -364,12 +402,21 @@ fi
 # 关键：非 :22 节点（如 SG02=22022）若只放 :22，policy drop 会在防火墙生效后把 SSH 锁死。
 SSH_PORTS=$( { sshd -T 2>/dev/null | awk '/^port /{print $2}'; printf '%s\n' "${SSH_CONNECTION##* }"; } | grep -E '^[0-9]+$' | sort -un )
 [[ -z "$SSH_PORTS" ]] && SSH_PORTS=22
+# SSH 收口：on 时只放 CMS/Oracle 跳板机 + --ssh-allow（握手前 drop，省 CPU 挡爆破）；
+# off 时对世界开放 + 5/min 限速（原行为，fresh 直连装机不自锁）。
+if [[ "$SSH_LOCKDOWN" == "on" ]]; then
+  SSH_SADDR="$ORACLE_IP"; [[ -n "$SSH_ALLOW" ]] && SSH_SADDR="${SSH_SADDR}, ${SSH_ALLOW}"
+  SSH_MATCH="ip saddr { ${SSH_SADDR} } ct state new accept"
+  warn "SSH 收口已开：仅放行 { ${SSH_SADDR} }。确认跳板机能 ProxyJump 进本机，否则防火墙生效即锁死！"
+else
+  SSH_MATCH="ct state new limit rate 5/minute burst 10 packets accept"
+fi
 SSH_RULES=""
 for _p in $SSH_PORTS; do
-  SSH_RULES="${SSH_RULES}        tcp dport ${_p} ct state new limit rate 5/minute burst 10 packets accept
+  SSH_RULES="${SSH_RULES}        tcp dport ${_p} ${SSH_MATCH}
 "
 done
-info "SSH 放行端口（自动探测）：$(echo $SSH_PORTS | tr '\n' ' ')"
+info "SSH 放行端口（自动探测）：$(echo $SSH_PORTS | tr '\n' ' ')  收口=${SSH_LOCKDOWN}"
 
 cat > /etc/nftables.conf <<NFT
 #!/usr/sbin/nft -f
