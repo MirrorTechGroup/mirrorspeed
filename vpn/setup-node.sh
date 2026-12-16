@@ -308,6 +308,7 @@ else
       "type": "vless", "tag": "reality-in",
       "listen": "::", "listen_port": ${REALITY_PORT},
       "users": [ { "name": "test", "uuid": "${TEST_UUID}" } ],
+      "multiplex": { "enabled": true, "padding": false, "brutal": { "enabled": true, "up_mbps": 100, "down_mbps": 100 } },
       "tls": {
         "enabled": true, "server_name": "${REALITY_SNI}",
         "reality": {
