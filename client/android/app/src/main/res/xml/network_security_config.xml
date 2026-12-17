@@ -3,11 +3,11 @@
      订阅走原生 http:10611（https:10612 在部分运营商网络端口被挡/证书不匹配）。 -->
 <network-security-config>
     <domain-config cleartextTrafficPermitted="true">
-        <!-- 免费节点订阅源（单域名 + /cn//noncn/ 路径前缀，境内外共用）。 -->
-        <domain includeSubdomains="true">freenodes.mirrorspeed.com</domain>
-        <!-- 旧订阅源（保留兼容，域名未变仍可达则无害）。 -->
-        <domain includeSubdomains="true">scanner.mirrorspeed.com</domain>
+        <!-- 免费节点订阅源走明文 http:10611。放行整个 mirrorspeed.com 子域，
+             这样后端(app_config.free_sub)把订阅源换成任意 *.mirrorspeed.com 主机时
+             都无需发版即可明文可达；API 本身仍走 https，不受影响。 -->
+        <domain includeSubdomains="true">mirrorspeed.com</domain>
+        <!-- 旧订阅源(另一 apex)保留兼容。 -->
         <domain includeSubdomains="true">msscanner.mirrorquant.com</domain>
-        <domain includeSubdomains="true">scanner-os.mirrorspeed.com</domain>
     </domain-config>
 </network-security-config>

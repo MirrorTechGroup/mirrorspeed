@@ -7,6 +7,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../env.dart';
 import '../models/server_config.dart';
+import 'free_node_service.dart';
 
 class ApiService {
   static ApiService get instance => _instance;
@@ -168,6 +169,11 @@ class ApiService {
       throw ApiException(err['error'] ?? '获取配置失败 (${res.statusCode})');
     }
     final body    = jsonDecode(res.body) as Map<String, dynamic>;
+    // 服务端下发的免费订阅源配置：无论是否有设备都缓存（免费用户常无 vpn_devices）。
+    // 换 URL/路径只改后端 app_config.free_sub 即可，App 无需发版。
+    if (body.containsKey('free_sub')) {
+      await FreeNodeService.cacheRemoteConfig(body['free_sub']);
+    }
     final devices = body['devices'] as List;
     final parsed  = devices.map((d) => DeviceInfo.fromJson(d as Map<String, dynamic>)).toList();
     // 仅缓存「有设备配置」的成功响应；空列表不覆盖旧缓存（避免误清空可用节点）。

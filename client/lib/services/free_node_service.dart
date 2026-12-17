@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yaml/yaml.dart';
 import '../env.dart';
 import '../models/free_node.dart';
@@ -16,9 +17,52 @@ class FreeNodeService {
   // ── 订阅源（单域名 + /cn//noncn/ 路径前缀，按裸 IP 归属地选择）──────────────
   // 境内走 /cn/（国内验证通过的列表），境外走 /noncn/（海外验证通过的列表）。
   // http 明文端口 10611 已在 network_security_config.xml 放行。
-  static const List<String> _hosts = [
-    'http://freenodes.mirrorspeed.com:10611',
-  ];
+  //
+  // 这些是**内置默认**：仅在服务端还没下发、或下发缺字段时用。线上换 URL/路径
+  // 请改后端 app_config.free_sub（见 portal /api/mobile/configs），App 会随 configs
+  // 响应拿到并缓存、无需发版。换成新 http 主机时其域名需在 Android 明文白名单内
+  // （apex mirrorspeed.com 已含子域）或改用 https。
+  static const List<String> _defHosts = ['http://freenodes.mirrorspeed.com:10611'];
+  static const String _defCnPrefix    = 'cn';
+  static const String _defNonCnPrefix  = 'noncn';
+  static const String _defTopFile     = 'clash_top50.yaml';
+  static const String _defAllFile     = 'subscribe.txt';
+
+  // 服务端下发的订阅源配置缓存键（随 /api/mobile/configs 响应更新；非机密）。
+  static const String _kRemoteCfgKey = 'free_sub_v1';
+
+  /// 由 ApiService 在拿到 /configs 响应里的 free_sub 后调用，缓存到本地。
+  /// 下次（含离线/未登录）拉取免费节点时据此构造 URL。坏值忽略。
+  static Future<void> cacheRemoteConfig(dynamic freeSub) async {
+    if (freeSub is! Map) return;
+    try {
+      (await SharedPreferences.getInstance())
+          .setString(_kRemoteCfgKey, jsonEncode(freeSub));
+    } catch (_) {/* 忽略：下次仍可用内置默认 */}
+  }
+
+  /// 读取缓存的服务端订阅源配置；无/坏 → null（调用方回退内置默认）。
+  Future<Map<String, dynamic>?> _remoteCfg() async {
+    try {
+      final raw = (await SharedPreferences.getInstance()).getString(_kRemoteCfgKey);
+      if (raw != null && raw.isNotEmpty) {
+        final j = jsonDecode(raw);
+        if (j is Map<String, dynamic>) return j;
+      }
+    } catch (_) {/* 回退默认 */}
+    return null;
+  }
+
+  // 解析服务端配置（或内置默认）：主机列表 / 路径前缀 / 文件名。
+  List<String> _cfgHosts(Map<String, dynamic>? c) {
+    final h = (c?['hosts'] as List?)?.whereType<String>()
+        .map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+    return (h != null && h.isNotEmpty) ? h : _defHosts;
+  }
+  String _cfgStr(Map<String, dynamic>? c, String key, String def) {
+    final v = c?[key];
+    return (v is String && v.trim().isNotEmpty) ? v.trim() : def;
+  }
 
   // 裸 IP 归属地判定结果缓存。null=未判定/无法识别。
   // 不能缓存一整个会话：用户出国/回国、或从国外热点漫游到国内接入点时，出口国家
@@ -102,17 +146,21 @@ class FreeNodeService {
     _egressAt = null;
   }
 
-  /// 订阅路径：境内 /cn/，境外 /noncn/；[top]=true 取精选清单，否则整份订阅。
-  String _subPath(bool cn, bool top) =>
-      '/${cn ? 'cn' : 'noncn'}/${top ? 'clash_top50.yaml' : 'subscribe.txt'}';
+  /// 订阅路径：境内用 cn_prefix，境外用 noncn_prefix；[top]=true 取精选清单，否则整份订阅。
+  String _subPath(Map<String, dynamic>? c, bool cn, bool top) {
+    final prefix = cn ? _cfgStr(c, 'cn_prefix', _defCnPrefix)
+                      : _cfgStr(c, 'noncn_prefix', _defNonCnPrefix);
+    final file = top ? _cfgStr(c, 'top_file', _defTopFile)
+                     : _cfgStr(c, 'all_file', _defAllFile);
+    return '/$prefix/$file';
+  }
 
-  /// 依次尝试各 host（同一分区），返回首个非空响应体；全失败返回 null。
-  Future<String?> _download(bool cn, bool top) async {
-    for (final host in _hosts) {
+  /// 依次尝试各 host（同一路径），返回首个非空响应体；全失败返回 null。
+  Future<String?> _download(List<String> hosts, String path) async {
+    for (final host in hosts) {
       try {
         final res = await http
-            .get(Uri.parse('$host${_subPath(cn, top)}'),
-                headers: {'User-Agent': 'MirrorSpeed'})
+            .get(Uri.parse('$host$path'), headers: {'User-Agent': 'MirrorSpeed'})
             .timeout(const Duration(seconds: 12));
         if (res.statusCode == 200 && res.bodyBytes.isNotEmpty) {
           // 显式 UTF-8 解码：http 默认 latin1，会把 emoji/中文变乱码。
@@ -130,9 +178,13 @@ class FreeNodeService {
   Future<List<FreeNode>> fetch({bool top = false}) async {
     final inCn = await egressInChina();
     final useCn = inCn != false;   // 境内 or 无法识别 → /cn/；境外 → /noncn/
-    lastEgressReport = '${lastEgressReport ?? ''} → 源=${useCn ? 'CN(国内验证)' : 'Non-CN(海外验证)'}';
+    final cfg = await _remoteCfg();   // 服务端下发（无则内置默认）
+    final hosts = _cfgHosts(cfg);
+    lastEgressReport = '${lastEgressReport ?? ''} → 源=${useCn ? 'CN(国内验证)' : 'Non-CN(海外验证)'}'
+        '${cfg != null ? ' [远端配置]' : ''}';
     // 首选对应分区；万一拿不到，兜底换另一分区再试，保证总能出点。
-    final body = await _download(useCn, top) ?? await _download(!useCn, top);
+    final body = await _download(hosts, _subPath(cfg, useCn, top))
+              ?? await _download(hosts, _subPath(cfg, !useCn, top));
     if (body == null) return [];
     return _parseAny(body);
   }
@@ -151,9 +203,13 @@ class FreeNodeService {
     final inCn = await egressInChina();
     final region = inCn == null ? '无法识别' : (inCn ? '境内' : '境外');
     final useCn = inCn != false;
-    final out = <String>['裸IP归属=$region → 源=${useCn ? 'CN' : 'Non-CN'}'];
-    for (final host in _hosts) {
-      final url = '$host${_subPath(useCn, top)}';
+    final cfg = await _remoteCfg();
+    final hosts = _cfgHosts(cfg);
+    final path = _subPath(cfg, useCn, top);
+    final out = <String>['裸IP归属=$region → 源=${useCn ? 'CN' : 'Non-CN'}'
+        '${cfg != null ? ' [远端配置]' : ' [内置默认]'}'];
+    for (final host in hosts) {
+      final url = '$host$path';
       try {
         final sw = Stopwatch()..start();
         final res = await http

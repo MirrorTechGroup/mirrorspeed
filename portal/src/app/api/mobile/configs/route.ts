@@ -15,6 +15,22 @@ const DEFAULT_FORCE_PROXY_DOMAINS = [
   'futunn.com', 'futu5.com', 'moomoo.com', 'futuhk.com',
 ]
 
+// 免费节点订阅源（主机 + /cn//noncn/ 路径）。线上改 app_config.key='free_sub'
+// (一段 JSON，可只覆盖部分字段)即可换 URL/路径，无需发版；缺省用下面这份内置默认
+// (需与客户端 FreeNodeService 的内置默认保持一致)。字段：
+//   hosts        依次尝试的主机(含协议与端口)，首个可达者生效
+//   cn_prefix    境内路径前缀 / noncn_prefix 境外路径前缀
+//   top_file     精选清单文件名 / all_file 整份订阅文件名
+// 注意：若换成新的 http 主机，其域名需已在客户端 Android network_security_config
+// 的明文白名单内(apex mirrorspeed.com 已含子域)，或改用 https。
+const DEFAULT_FREE_SUB = {
+  hosts:        ['http://freenodes.mirrorspeed.com:10611'],
+  cn_prefix:    'cn',
+  noncn_prefix: 'noncn',
+  top_file:     'clash_top50.yaml',
+  all_file:     'subscribe.txt',
+}
+
 // 按需建 peer 模型（见 docs/on-demand-provisioning.md）：
 //   - 每个设备有一对**全局密钥** + 一个**全局唯一 IP**（跨服务器复用）。
 //   - configs 不再在每台服务器预建 peer；只用设备密钥**生成各节点的 WG 配置**返回。
@@ -94,6 +110,20 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  // ── 免费节点订阅源（线上可改：app_config.free_sub = JSON；缺省内置默认）──
+  let freeSub: Record<string, unknown> = DEFAULT_FREE_SUB
+  {
+    const { data: fsRow } = await admin
+      .from('app_config' as any).select('value').eq('key', 'free_sub').maybeSingle()
+    const raw = (fsRow as any)?.value as string | undefined
+    if (raw && raw.trim()) {
+      try {
+        const j = JSON.parse(raw)
+        if (j && typeof j === 'object') freeSub = { ...DEFAULT_FREE_SUB, ...j }
+      } catch { /* 坏 JSON → 用内置默认 */ }
+    }
+  }
+
   // ── 免费额度（付费用户不限制）────────────────────────────
   let dailyQuotaBytes:   number | null = null
   let dailyQuotaSeconds: number | null = null
@@ -112,7 +142,7 @@ export async function GET(req: NextRequest) {
   const { data: devicesRaw } = await devQuery
   const devices = (devicesRaw ?? []) as Array<{ id: string; device_label: string }>
   if (!devices.length) {
-    return NextResponse.json({ devices: [], force_proxy_domains: forceProxyDomains, _debug: 'no_devices' })
+    return NextResponse.json({ devices: [], force_proxy_domains: forceProxyDomains, free_sub: freeSub, _debug: 'no_devices' })
   }
 
   // ── 各设备今日用量 / 挂起状态（用于客户端配额提示）──────────
@@ -305,5 +335,5 @@ export async function GET(req: NextRequest) {
 
   const totalServers = result.reduce((s, d) => s + d.servers.length, 0)
   console.log(`[mobile/configs] user=${user.id} devices=${result.length} servers=${totalServers} paid=${isPaidUser} (on-demand)`)
-  return NextResponse.json({ devices: result, force_proxy_domains: forceProxyDomains })
+  return NextResponse.json({ devices: result, force_proxy_domains: forceProxyDomains, free_sub: freeSub })
 }
