@@ -11,7 +11,6 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:share_plus/share_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../providers/auth_provider.dart';
 import '../providers/vpn_provider.dart';
@@ -112,16 +111,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
               // ── 用户信息卡片 ────────────────────────────────
               _InfoCard(children: [
                 _AvatarRow(email: email, isPaid: isPaid),
-                const Divider(height: 1, color: Colors.white10),
-                _InfoRow(icon: Icons.email_outlined, label: tr('邮箱', 'Email'), value: email),
-                _InfoRow(
-                  icon:       isPaid
-                                ? Icons.workspace_premium_rounded
-                                : Icons.person_outline_rounded,
-                  label:      tr('账号类型', 'Account'),
-                  value:      isPaid ? tr('付费会员', 'Premium') : tr('免费用户', 'Free'),
-                  valueColor: isPaid ? msNow.brand : msNow.textMuted,
-                ),
               ]),
 
               const SizedBox(height: 16),
@@ -146,21 +135,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
               const SizedBox(height: 16),
 
-              // ── 连接设置（只读信息，合并自原「设置」页）──────────
+              // ── 连接（只读信息，合并自原「设置」页）──────────────
+              _SectionLabel(tr('连接', 'Connection')),
               _InfoCard(children: [
                 _ConnModeRow(vpn: vpn),
                 const _DnsRegionRow(),
                 _InfoRow(icon: Icons.shield_outlined,    label: tr('加速协议', 'Acceleration protocol'),     value: 'MirrorTunnel V1.0'),
                 _InfoRow(icon: Icons.lock_outline,       label: tr('加密', 'Encryption'),   value: 'ChaCha20'),
                 _InfoRow(icon: Icons.blur_on_rounded,    label: tr('流量混淆', 'Obfuscation'), value: tr('已开启', 'On')),
-                const _AppearanceRow(),
-                const _LanguageRow(),
               ]),
 
               const SizedBox(height: 16),
 
-              // ── 加速优化（默认开；关掉即本地禁用该项，改动重连生效）──────
-              _SectionLabel(tr('加速优化', 'Acceleration')),
+              // ── 加速与安全（多路复用/抗丢包默认开；其余按需 opt-in；改动重连生效）──
+              _SectionLabel(tr('加速与安全 · 修改后重连生效', 'Acceleration & security · reconnect to apply')),
               _InfoCard(children: [
                 _SwitchRow(
                   icon:  Icons.merge_type_rounded,
@@ -176,13 +164,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             'Fixed-rate congestion control (Brutal)'),
                   load:  AccelStore.brutal, save: AccelStore.setBrutal, initial: true,
                 ),
-              ]),
-
-              const SizedBox(height: 16),
-
-              // ── 网络与安全（默认关；按需 opt-in，改动重连生效）──────────
-              _SectionLabel(tr('网络与安全', 'Network & security')),
-              _InfoCard(children: [
                 _SwitchRow(
                   icon:  Icons.shield_moon_outlined,
                   label: tr('增强断网保护', 'Kill switch'),
@@ -215,7 +196,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
               const SizedBox(height: 16),
 
-              // ── 功能列表 ────────────────────────────────────
+              // ── 通用（外观 / 语言）────────────────────────────
+              _SectionLabel(tr('通用', 'General')),
+              _InfoCard(children: const [
+                _AppearanceRow(),
+                _LanguageRow(),
+              ]),
+
+              const SizedBox(height: 16),
+
+              // ── 更多 ────────────────────────────────────────
+              _SectionLabel(tr('更多', 'More')),
               _InfoCard(children: [
                 _ActionRow(
                   icon:  Icons.bar_chart_rounded,
@@ -505,9 +496,10 @@ class _InfoCard extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     decoration: BoxDecoration(
       color:         msNow.card,
-      borderRadius:  BorderRadius.circular(16),
-      border:        Border.all(color: msNow.textSecondary.withOpacity(0.06)),
+      borderRadius:  BorderRadius.circular(20),
+      border:        Border.all(color: msNow.cardBorder),
     ),
+    clipBehavior: Clip.antiAlias,
     child: Column(children: children),
   );
 }
@@ -521,23 +513,36 @@ class _AvatarRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final initial = email.isNotEmpty ? email[0].toUpperCase() : '?';
+    final onBrand = Theme.of(context).brightness == Brightness.dark ? Colors.black : Colors.white;
+    final chipColor = isPaid ? msNow.gold : msNow.textMuted;
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Row(children: [
-        Container(
-          width: 52, height: 52,
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [msNow.brand, kBrandDark],
-              begin: Alignment.topLeft,
-              end:   Alignment.bottomRight,
+        // 头像（渐变 + 付费会员金色角标）
+        SizedBox(
+          width: 56, height: 56,
+          child: Stack(clipBehavior: Clip.none, children: [
+            Container(
+              width: 54, height: 54,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [msNow.brand, msNow.accentOn],
+                  begin: Alignment.topLeft, end: Alignment.bottomRight),
+                borderRadius: BorderRadius.circular(18),
+              ),
+              alignment: Alignment.center,
+              child: Text(initial,
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: onBrand)),
             ),
-            borderRadius: BorderRadius.circular(14),
-          ),
-          alignment: Alignment.center,
-          child: Text(initial,
-            style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold,
-              color: msNow.textPrimary)),
+            if (isPaid)
+              Positioned(right: -2, bottom: -2, child: Container(
+                width: 20, height: 20,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(colors: [Color(0xFFF8E2AA), Color(0xFFD6A65A)]),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: msNow.card, width: 2.5)),
+                child: const Icon(Icons.star_rounded, size: 11, color: Color(0xFF2A1B05)))),
+          ]),
         ),
         const SizedBox(width: 14),
         Expanded(child: Column(
@@ -545,28 +550,35 @@ class _AvatarRow extends StatelessWidget {
           children: [
             Text(email,
               maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 4),
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 5),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(
-                color:         (isPaid ? msNow.brand : msNow.textMuted).withOpacity(0.15),
+                color:         chipColor.withOpacity(0.15),
                 borderRadius:  BorderRadius.circular(20),
-                border:        Border.all(
-                                 color: (isPaid ? msNow.brand : msNow.textMuted)
-                                            .withOpacity(0.35)),
+                border:        Border.all(color: chipColor.withOpacity(0.35)),
               ),
               child: Text(
-                isPaid ? tr('✦ 付费会员', '✦ Premium') : tr('免费用户', 'Free'),
-                style: TextStyle(
-                  fontSize:   11,
-                  fontWeight: FontWeight.w600,
-                  color:      isPaid ? msNow.brand : msNow.textMuted,
-                ),
+                isPaid ? tr('✦ 尊享会员', '✦ Premium') : tr('免费用户', 'Free'),
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: chipColor),
               ),
             ),
           ],
         )),
+        const SizedBox(width: 10),
+        // 续费（会员）/ 升级（免费）
+        GestureDetector(
+          onTap: () => context.push('/vip'),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(colors: [Color(0xFFF8E2AA), Color(0xFFD6A65A)]),
+              borderRadius: BorderRadius.circular(12)),
+            child: Text(isPaid ? tr('续费', 'Renew') : tr('升级', 'Upgrade'),
+              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Color(0xFF2A1B05))),
+          ),
+        ),
       ]),
     );
   }
@@ -577,11 +589,7 @@ class _InfoRow extends StatelessWidget {
   final IconData icon;
   final String   label;
   final String   value;
-  final Color?   valueColor;
-  const _InfoRow({
-    required this.icon, required this.label, required this.value,
-    this.valueColor,
-  });
+  const _InfoRow({required this.icon, required this.label, required this.value});
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -593,11 +601,7 @@ class _InfoRow extends StatelessWidget {
         style: TextStyle(color: msNow.textSecondary, fontSize: 14)),
       const Spacer(),
       Text(value,
-        style: TextStyle(
-          color:      valueColor ?? msNow.textPrimary,
-          fontSize:   14,
-          fontWeight: FontWeight.w500,
-        )),
+        style: TextStyle(color: msNow.textPrimary, fontSize: 14, fontWeight: FontWeight.w500)),
     ]),
   );
 }
@@ -924,23 +928,26 @@ class _ConnModeRow extends StatelessWidget {
   );
 }
 
-// ── 外观行（浅色/深色 分段切换，与顶部主题按钮同源）──────────────
+// ── 外观行（浅色/深色/系统 三档分段切换，与顶部主题按钮同源）──────────
 class _AppearanceRow extends StatelessWidget {
   const _AppearanceRow();
   @override
   Widget build(BuildContext context) {
     final theme = context.watch<ThemeController>();
+    final onSel = theme.isDark ? Colors.black : Colors.white;
     Widget seg(String label, bool selected, VoidCallback onTap) => GestureDetector(
       onTap: onTap,
+      behavior: HitTestBehavior.opaque,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
         decoration: BoxDecoration(
           color: selected ? msNow.brand : Colors.transparent,
-          borderRadius: BorderRadius.circular(20)),
-        child: Text(label, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600,
-          color: selected ? (theme.isDark ? Colors.black : Colors.white) : msNow.textSecondary)),
+          borderRadius: BorderRadius.circular(8)),
+        child: Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600,
+          color: selected ? onSel : msNow.textSecondary)),
       ),
     );
+    final m = theme.mode;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
       child: Row(children: [
@@ -950,11 +957,12 @@ class _AppearanceRow extends StatelessWidget {
         const Spacer(),
         Container(
           padding: const EdgeInsets.all(3),
-          decoration: BoxDecoration(color: msNow.bg, borderRadius: BorderRadius.circular(22),
+          decoration: BoxDecoration(color: msNow.bg, borderRadius: BorderRadius.circular(11),
             border: Border.all(color: msNow.cardBorder)),
           child: Row(children: [
-            seg(tr('浅色', 'Light'), !theme.isDark, () { if (theme.isDark) theme.toggle(); }),
-            seg(tr('深色', 'Dark'),  theme.isDark,  () { if (!theme.isDark) theme.toggle(); }),
+            seg(tr('浅色', 'Light'),  m == ThemeMode.light,  () => theme.setMode(ThemeMode.light)),
+            seg(tr('深色', 'Dark'),   m == ThemeMode.dark,   () => theme.setMode(ThemeMode.dark)),
+            seg(tr('系统', 'System'), m == ThemeMode.system, () => theme.setMode(ThemeMode.system)),
           ]),
         ),
       ]),
@@ -962,18 +970,18 @@ class _AppearanceRow extends StatelessWidget {
   }
 }
 
-// ── 分组小标题（卡片上方的灰色大写标签，风格对齐原设置分组）────────
+// ── 分组小标题（卡片上方的小号加粗标签，对齐设计稿 .grp h5）──────────
 class _SectionLabel extends StatelessWidget {
   final String text;
   const _SectionLabel(this.text);
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(left: 4, bottom: 8),
+    padding: const EdgeInsets.only(left: 6, bottom: 8),
     child: Align(
       alignment: Alignment.centerLeft,
-      child: Text(text.toUpperCase(),
-        style: TextStyle(fontSize: 10, letterSpacing: 2, fontWeight: FontWeight.w600,
-          color: msNow.textSecondary.withOpacity(0.4))),
+      child: Text(text,
+        style: TextStyle(fontSize: 11.5, letterSpacing: 0.3, fontWeight: FontWeight.w700,
+          color: msNow.textMuted)),
     ),
   );
 }
