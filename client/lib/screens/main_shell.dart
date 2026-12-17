@@ -23,49 +23,34 @@ class MainShell extends StatelessWidget {
       backgroundColor: ms.bg,
       body: child,
       extendBody: true,
-      bottomNavigationBar: ClipRect(
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-          child: Container(
-            decoration: BoxDecoration(
-              color: ms.navBg.withOpacity(0.88),
-              border: Border(top: BorderSide(color: ms.divider)),
-            ),
-            child: SafeArea(
-              top: false,
-              child: SizedBox(
-                height: 58,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(
-                    children: [
-                      _NavItem(
-                        icon:     Icons.bolt_rounded,
-                        label:    tr('主页', 'Home'),
-                        selected: selectedIndex == 0,
-                        onTap:    () => context.go('/home'),
-                      ),
-                      _NavItem(
-                        icon:     Icons.dns_rounded,
-                        label:    tr('服务器', 'Servers'),
-                        selected: selectedIndex == 1,
-                        onTap:    () => context.go('/servers'),
-                      ),
-                      _NavItem(
-                        icon:     Icons.workspace_premium_rounded,
-                        label:    tr('会员', 'VIP'),
-                        selected: selectedIndex == 2,
-                        onTap:    () => context.go('/vip'),
-                      ),
-                      _NavItem(
-                        icon:     Icons.person_rounded,
-                        label:    tr('我的', 'Me'),
-                        selected: selectedIndex == 3,
-                        onTap:    () => context.go('/profile'),
-                      ),
-                    ],
-                  ),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(24),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+              child: Container(
+                height: 66,
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                decoration: BoxDecoration(
+                  color: ms.navBg.withOpacity(0.78),
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: ms.divider),
+                  boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.25),
+                    blurRadius: 24, offset: const Offset(0, 10))],
                 ),
+                child: Row(children: [
+                  _NavItem(icon: Icons.bolt_rounded, label: tr('主页', 'Home'),
+                    selected: selectedIndex == 0, onTap: () => context.go('/home')),
+                  _NavItem(icon: Icons.dns_rounded, label: tr('节点', 'Servers'),
+                    selected: selectedIndex == 1, onTap: () => context.go('/servers')),
+                  _NavItem(icon: Icons.workspace_premium_rounded, label: tr('会员', 'VIP'),
+                    selected: selectedIndex == 2, onTap: () => context.go('/vip'), gold: true),
+                  _NavItem(icon: Icons.person_rounded, label: tr('我的', 'Me'),
+                    selected: selectedIndex == 3, onTap: () => context.go('/profile')),
+                ]),
               ),
             ),
           ),
@@ -79,6 +64,7 @@ class _NavItem extends StatelessWidget {
   final IconData icon;
   final String   label;
   final bool     selected;
+  final bool     gold;   // 会员 tab 选中态用金色
   final VoidCallback onTap;
 
   const _NavItem({
@@ -86,24 +72,35 @@ class _NavItem extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.gold = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final ms = context.ms;
-    final color = selected ? ms.brand : ms.textMuted;
+    final accent = gold ? ms.gold : ms.brand;
+    final color = selected ? accent : ms.textMuted;
     return Expanded(
-      child: InkWell(
+      child: GestureDetector(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
+        behavior: HitTestBehavior.opaque,
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, color: color, size: 22),
+            // 选中项图标后方的胶囊色块。
+            Container(
+              width: 44, height: 30,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: selected ? accent.withOpacity(0.14) : Colors.transparent,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(icon, color: color, size: 22),
+            ),
             const SizedBox(height: 3),
             Text(label,
-              style: TextStyle(color: color, fontSize: 11,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.normal)),
+              style: TextStyle(color: color, fontSize: 10.5,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500)),
           ],
         ),
       ),
