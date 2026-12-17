@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io' show Platform;
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -173,7 +172,9 @@ class _VipScreenState extends State<VipScreen> {
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           _hero(),
-          const SizedBox(height: 18),
+          const SizedBox(height: 14),
+          _benefits(),
+          const SizedBox(height: 4),
           // Apple 端且不展示官网入口时：只有 App Store 内购，无需切换器。
           if (_appStore && !_showWebBuy) ..._appStoreTab() else ...[
             _tabSwitcher(),
@@ -188,28 +189,69 @@ class _VipScreenState extends State<VipScreen> {
     );
   }
 
-  // ── Hero ────────────────────────────────────────────────────────
+  // 金色文字渐变（标题 / 价格高光用）。
+  static const _goldGrad = LinearGradient(
+    colors: [Color(0xFFF8E2AA), Color(0xFFD6A65A), Color(0xFFB07E3A)], stops: [0, 0.55, 1]);
+  static const _goldInk = Color(0xFF2A1B05);   // 金底上的深色文字
+
+  // ── Hero（黑金卡）──────────────────────────────────────────────────
   Widget _hero() => Container(
     padding: const EdgeInsets.all(22),
+    clipBehavior: Clip.antiAlias,
     decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(24),
-      color: msNow.goldBannerBg,
-      border: Border.all(color: msNow.gold.withOpacity(0.4)),
+      borderRadius: BorderRadius.circular(26),
+      gradient: const RadialGradient(
+        center: Alignment(0.9, -1.0), radius: 1.5,
+        colors: [Color(0xFF3A2C12), Color(0xFF120E07), Color(0xFF070605)], stops: [0, 0.45, 1]),
+      border: Border.all(color: msNow.gold.withOpacity(0.35)),
+      boxShadow: [BoxShadow(color: const Color(0xFFD6A65A).withOpacity(0.28), blurRadius: 40, offset: const Offset(0, 18))],
     ),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
-        Icon(Icons.auto_awesome_rounded, size: 15, color: msNow.gold),
+        const Icon(Icons.workspace_premium_rounded, size: 16, color: Color(0xFFE9C67F)),
         const SizedBox(width: 6),
-        Text(tr('尊享会员', 'PREMIUM'), style: TextStyle(fontSize: 11, letterSpacing: 3, fontWeight: FontWeight.w700, color: msNow.gold)),
+        Text(tr('MIRROR SPEED PRIME', 'MIRROR SPEED PRIME'),
+          style: const TextStyle(fontSize: 10, letterSpacing: 4, fontWeight: FontWeight.w700, color: Color(0xFFD6A65A))),
       ]),
       const SizedBox(height: 12),
-      Text(tr('解锁全部速度与节点', 'Unlock full speed & all nodes'),
-        style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, height: 1.2, color: msNow.gold)),
+      ShaderMask(
+        shaderCallback: (r) => _goldGrad.createShader(r),
+        child: Text(tr('解锁全部速度与节点', 'Unlock full speed & all nodes'),
+          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, height: 1.2, color: Colors.white)),
+      ),
       const SizedBox(height: 8),
-      Text(tr('无广告 · 无限时长 · 4 台设备 · 全部高速节点', 'No ads · Unlimited · 4 devices · All premium nodes'),
-        style: TextStyle(fontSize: 12, color: msNow.gold.withOpacity(0.85))),
+      Text(tr('优质节点不限时 · 无广告 · 4 台设备', 'Unlimited premium · ad-free · 4 devices'),
+        style: const TextStyle(fontSize: 12, color: Color(0xFFBCA77E))),
     ]),
   );
+
+  // ── 权益网格（4 项）─────────────────────────────────────────────────
+  Widget _benefits() {
+    final items = [
+      (Icons.block_rounded,              tr('无广告', 'No ads')),
+      (Icons.all_inclusive_rounded,      tr('不限时长', 'Unlimited')),
+      (Icons.devices_rounded,            tr('4 台设备', '4 devices')),
+      (Icons.rocket_launch_rounded,      tr('全部节点', 'All nodes')),
+    ];
+    return Row(children: [
+      for (var i = 0; i < items.length; i++) ...[
+        if (i > 0) const SizedBox(width: 8),
+        Expanded(child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+          decoration: BoxDecoration(color: msNow.card, borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: msNow.cardBorder)),
+          child: Column(children: [
+            Container(width: 34, height: 34, alignment: Alignment.center,
+              decoration: BoxDecoration(color: msNow.gold.withOpacity(0.14), borderRadius: BorderRadius.circular(12)),
+              child: Icon(items[i].$1, size: 17, color: msNow.gold)),
+            const SizedBox(height: 7),
+            Text(items[i].$2, textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: msNow.textPrimary)),
+          ]),
+        )),
+      ],
+    ]);
+  }
 
   // ── 三档切换 ─────────────────────────────────────────────────────
   Widget _tabSwitcher() {
@@ -217,15 +259,16 @@ class _VipScreenState extends State<VipScreen> {
       final on = _tab == t;
       return Expanded(child: GestureDetector(
         onTap: () => setState(() => _tab = t),
+        behavior: HitTestBehavior.opaque,
         child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 10),
+          padding: const EdgeInsets.symmetric(vertical: 9),
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: on ? msNow.brand : Colors.transparent,
-            borderRadius: BorderRadius.circular(12)),
+            color: on ? msNow.textPrimary : Colors.transparent,
+            borderRadius: BorderRadius.circular(10)),
           child: Text(label, style: TextStyle(
-            fontSize: 13, fontWeight: FontWeight.w600,
-            color: on ? Colors.black : msNow.textSecondary.withOpacity(0.6))),
+            fontSize: 12.5, fontWeight: FontWeight.w700,
+            color: on ? msNow.bg : msNow.textSecondary)),
         ),
       ));
     }
@@ -253,8 +296,9 @@ class _VipScreenState extends State<VipScreen> {
     SizedBox(width: double.infinity, child: FilledButton(
       onPressed: () => ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(tr('应用内购买即将开放，敬请期待 🎉', 'In-app purchase coming soon 🎉')),
-        backgroundColor: msNow.brand, duration: Duration(seconds: 2))),
-      style: FilledButton.styleFrom(backgroundColor: msNow.brand, padding: EdgeInsets.symmetric(vertical: 16),
+        backgroundColor: msNow.brand, duration: const Duration(seconds: 2))),
+      style: FilledButton.styleFrom(backgroundColor: msNow.gold, foregroundColor: _goldInk,
+        padding: const EdgeInsets.symmetric(vertical: 16),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
       child: Text(tr('开通会员 · 敬请期待', 'Subscribe · Coming soon'),
         style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
@@ -301,10 +345,11 @@ class _VipScreenState extends State<VipScreen> {
       const SizedBox(height: 6),
       SizedBox(width: double.infinity, child: FilledButton(
         onPressed: _busy ? null : _buy,
-        style: FilledButton.styleFrom(backgroundColor: msNow.brand, padding: const EdgeInsets.symmetric(vertical: 16),
+        style: FilledButton.styleFrom(backgroundColor: msNow.gold, foregroundColor: _goldInk,
+          padding: const EdgeInsets.symmetric(vertical: 16),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
         child: _busy
-            ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black))
+            ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: _goldInk))
             : Text(tr('立即订阅', 'Subscribe'), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
       )),
       const SizedBox(height: 4),
@@ -397,23 +442,23 @@ class _VipScreenState extends State<VipScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         decoration: BoxDecoration(
-          color: selected ? msNow.brand.withOpacity(0.12) : msNow.card,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: selected ? msNow.brand : msNow.textSecondary.withOpacity(0.06), width: selected ? 1.5 : 1)),
+          color: selected ? msNow.gold.withOpacity(0.12) : msNow.card,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: selected ? msNow.gold : msNow.cardBorder, width: selected ? 1.5 : 1)),
         child: Row(children: [
           Container(width: 20, height: 20,
             decoration: BoxDecoration(shape: BoxShape.circle,
-              border: Border.all(color: selected ? msNow.brand : msNow.textSecondary.withOpacity(0.25), width: 2),
-              color: selected ? msNow.brand : Colors.transparent),
-            child: selected ? const Icon(Icons.check, size: 12, color: Colors.black) : null),
+              border: Border.all(color: selected ? msNow.gold : msNow.textSecondary.withOpacity(0.25), width: 2),
+              color: selected ? msNow.gold : Colors.transparent),
+            child: selected ? const Icon(Icons.check, size: 12, color: _goldInk) : null),
           const SizedBox(width: 14),
           Expanded(child: Row(children: [
             Text(p.name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
             if (p.best) ...[
               const SizedBox(width: 8),
               Container(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(color: msNow.gold.withOpacity(0.2), borderRadius: BorderRadius.circular(20)),
-                child: Text(tr('最划算', 'BEST'), style: TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: msNow.gold))),
+                decoration: const BoxDecoration(gradient: _goldGrad, borderRadius: BorderRadius.all(Radius.circular(6))),
+                child: Text(tr('最划算', 'BEST'), style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: _goldInk))),
             ],
           ])),
           Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
