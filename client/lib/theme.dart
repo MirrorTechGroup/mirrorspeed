@@ -4,97 +4,130 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 // ── 兼容旧代码的顶层常量（深色值；尚未适配主题的页面仍在用）───────────────
 // 新代码请用 context.ms.<token>（见 MsColors）以支持明/暗切换。
-const kBrand     = Color(0xFF35E0C0);  // 品牌薄荷绿（原 indigo 已弃用）
-const kBrandDark = Color(0xFF12A594);
-const kSuccess   = Color(0xFF34D07A);
-const kDanger    = Color(0xFFEF4444);
-const kSurface   = Color(0xFF16211F);
-const kCard      = Color(0xFF16211F);
-const kBg        = Color(0xFF0C1618);
-const kPanel     = Color(0xFF16211F);
-const kAccentOn  = Color(0xFF3EDC8C);  // 连接态绿
-const kGold      = Color(0xFFE8C766);
-const kMuted     = Color(0xFF8A9C98);
+const kBrand     = Color(0xFF34EDBB);  // 品牌薄荷绿（设计稿 --pri）
+const kBrandDark = Color(0xFF0DB388);  // 浅色主题 --pri
+const kSuccess   = Color(0xFF34D399);  // 设计稿 --ok
+const kDanger    = Color(0xFFF87171);  // 设计稿 --err
+const kSurface   = Color(0xFF0B1114);  // 设计稿 --bg2
+const kCard      = Color(0xFF0E1416);  // rgba(255,255,255,.045) 叠在 #05080A 上的实色近似
+const kBg        = Color(0xFF05080A);  // 设计稿 --bg
+const kPanel     = Color(0xFF0B1114);
+const kAccentOn  = Color(0xFF34D399);  // 连接态绿
+const kGold      = Color(0xFFE9C67F);  // 设计稿 --gold
+const kMuted     = Color(0xFF8D9D9C);  // 设计稿 --mut
 
-/// 语义化配色令牌（明/暗各一套）。新 UI 一律通过 `context.ms.xxx` 取色。
+// 品牌渐变：135° 薄荷 → 天青（设计稿 --grad）。
+const kGradDark  = [Color(0xFF43F7C6), Color(0xFF1FB7EA)];
+const kGradLight = [Color(0xFF17C995), Color(0xFF0EA5D6)];
+// 黑金渐变：会员卡片 / 金色按钮（设计稿 --goldG）。
+const kGoldGrad  = [Color(0xFFF8E2AA), Color(0xFFD6A65A), Color(0xFFB07E3A)];
+const kGoldInk   = Color(0xFF2A1B05);  // 金底上的深色文字
+
+/// 语义化配色令牌（明/暗各一套，对齐 mirrorspeed-app-redesign 设计稿的 CSS 变量）。
+/// 新 UI 一律通过 `context.ms.xxx` 取色。
 @immutable
 class MsColors extends ThemeExtension<MsColors> {
-  final Color bg;          // 页面背景
-  final Color bgGradTop;   // 背景渐变顶（浅→深）
-  final Color card;        // 卡片/面板
-  final Color cardBorder;  // 卡片描边
-  final Color textPrimary;
-  final Color textSecondary;
-  final Color textMuted;
-  final Color brand;       // 品牌薄荷绿（未连接强调 / 主页选中）
-  final Color accentOn;    // 已连接绿（大圆环填充）
-  final Color gold;        // 会员金
+  final Color bg;          // --bg    页面背景
+  final Color bgGradTop;   // --bg2   背景渐变顶 / 次背景
+  final Color card;        // --card  卡片/面板
+  final Color card2;       // --card2 卡内小块（国旗框/图标框）
+  final Color cardBorder;  // --line  卡片描边
+  final Color divider;     // --line  分隔线
+  final Color textPrimary; // --fg
+  final Color textSecondary; // --mut
+  final Color textMuted;   // --dim
+  final Color brand;       // --pri   品牌薄荷绿
+  final Color brand2;      // --pri2  品牌天青（渐变终点）
+  final Color onBrand;     // --priT  薄荷/渐变底上的文字色
+  final Color accentOn;    // --ok    已连接绿 / 延迟优
+  final Color warn;        // --warn  延迟中
+  final Color gold;        // --gold  会员金
   final Color goldBannerBg;
-  final Color danger;      // 红（时长用完）
-  final Color divider;
-  final Color navBg;       // 底部导航背景
-  final Color pill;        // 顶部语言/主题小胶囊背景
-  final Color ringTrack;   // 圆环底色
+  final Color danger;      // --err
+  final Color navBg;       // --glass 底部导航玻璃底
+  final Color pill;        // 顶部小胶囊/图标钮背景
+  final Color ringTrack;   // --line2 圆环底色/轨道
+  final List<Color> grad;  // --grad  品牌渐变（135° 薄荷 → 天青）
 
   const MsColors({
-    required this.bg, required this.bgGradTop, required this.card,
-    required this.cardBorder, required this.textPrimary, required this.textSecondary,
-    required this.textMuted, required this.brand, required this.accentOn,
-    required this.gold, required this.goldBannerBg, required this.danger,
-    required this.divider, required this.navBg, required this.pill, required this.ringTrack,
+    required this.bg, required this.bgGradTop, required this.card, required this.card2,
+    required this.cardBorder, required this.divider,
+    required this.textPrimary, required this.textSecondary, required this.textMuted,
+    required this.brand, required this.brand2, required this.onBrand, required this.accentOn,
+    required this.warn, required this.gold, required this.goldBannerBg, required this.danger,
+    required this.navBg, required this.pill, required this.ringTrack, required this.grad,
   });
 
+  /// 品牌渐变（--grad）。135°。
+  LinearGradient get brandGrad =>
+      LinearGradient(colors: grad, begin: Alignment.topLeft, end: Alignment.bottomRight);
+
   static const dark = MsColors(
-    bg:            Color(0xFF0B1517),
-    bgGradTop:     Color(0xFF11201F),
-    card:          Color(0xFF15201E),
-    cardBorder:    Color(0x14FFFFFF),
-    textPrimary:   Color(0xFFF2F7F5),
-    textSecondary: Color(0xFF9DB2AD),
-    textMuted:     Color(0xFF6C807B),
-    brand:         Color(0xFF35E0C0),
-    accentOn:      Color(0xFF3FDC8C),
-    gold:          Color(0xFFE8C766),
-    goldBannerBg:  Color(0xFF3A3320),
-    danger:        Color(0xFFF06363),
-    divider:       Color(0x14FFFFFF),
-    navBg:         Color(0xFF0C1719),
-    pill:          Color(0xFF17221F),
-    ringTrack:     Color(0x1AFFFFFF),
+    bg:            Color(0xFF05080A),
+    bgGradTop:     Color(0xFF0B1114),
+    card:          Color(0x0CFFFFFF),  // rgba(255,255,255,.045)
+    card2:         Color(0x13FFFFFF),  // rgba(255,255,255,.075)
+    cardBorder:    Color(0x13FFFFFF),  // rgba(255,255,255,.075)
+    divider:       Color(0x13FFFFFF),
+    textPrimary:   Color(0xFFEEF5F3),
+    textSecondary: Color(0xFF8D9D9C),
+    textMuted:     Color(0xFF56676A),
+    brand:         Color(0xFF34EDBB),
+    brand2:        Color(0xFF20C4EC),
+    onBrand:       Color(0xFF04140F),
+    accentOn:      Color(0xFF34D399),
+    warn:          Color(0xFFF5B544),
+    gold:          Color(0xFFE9C67F),
+    goldBannerBg:  Color(0xFF211B0E),
+    danger:        Color(0xFFF87171),
+    navBg:         Color(0xB80C1215),  // rgba(12,18,21,.72)
+    pill:          Color(0x13FFFFFF),
+    ringTrack:     Color(0x21FFFFFF),  // rgba(255,255,255,.13)
+    grad:          kGradDark,
   );
 
   static const light = MsColors(
-    bg:            Color(0xFFE9F4EF),
-    bgGradTop:     Color(0xFFF1F8F4),
+    bg:            Color(0xFFF2F6F5),
+    bgGradTop:     Color(0xFFE8EFED),
     card:          Color(0xFFFFFFFF),
-    cardBorder:    Color(0x0F0F2A22),
-    textPrimary:   Color(0xFF10221D),
-    textSecondary: Color(0xFF5C6E69),
-    textMuted:     Color(0xFF8AA39C),
-    brand:         Color(0xFF12A594),
-    accentOn:      Color(0xFF1E9E5B),
-    gold:          Color(0xFFB88A21),
+    card2:         Color(0xFFF1F5F4),
+    cardBorder:    Color(0x120A1E1E),  // rgba(10,30,30,.07)
+    divider:       Color(0x120A1E1E),
+    textPrimary:   Color(0xFF0A1517),
+    textSecondary: Color(0xFF5C6E6E),
+    textMuted:     Color(0xFF93A3A2),
+    brand:         Color(0xFF0DB388),
+    brand2:        Color(0xFF0EA5D6),
+    onBrand:       Color(0xFFFFFFFF),
+    accentOn:      Color(0xFF17A974),  // --ok 在浅底上压深一档保证可读
+    warn:          Color(0xFFD97706),
+    gold:          Color(0xFFB6842F),
     goldBannerBg:  Color(0xFFFBEFCF),
-    danger:        Color(0xFFDC4B4B),
-    divider:       Color(0x140F2A22),
-    navBg:         Color(0xFFF4FAF7),
+    danger:        Color(0xFFE5484D),
+    navBg:         Color(0xCCFFFFFF),  // rgba(255,255,255,.8)
     pill:          Color(0xFFFFFFFF),
-    ringTrack:     Color(0x14103A30),
+    ringTrack:     Color(0x210A1E1E),  // rgba(10,30,30,.13)
+    grad:          kGradLight,
   );
 
   @override
   MsColors copyWith({
-    Color? bg, Color? bgGradTop, Color? card, Color? cardBorder, Color? textPrimary,
-    Color? textSecondary, Color? textMuted, Color? brand, Color? accentOn, Color? gold,
-    Color? goldBannerBg, Color? danger, Color? divider, Color? navBg, Color? pill, Color? ringTrack,
+    Color? bg, Color? bgGradTop, Color? card, Color? card2, Color? cardBorder,
+    Color? divider, Color? textPrimary, Color? textSecondary, Color? textMuted,
+    Color? brand, Color? brand2, Color? onBrand, Color? accentOn, Color? warn,
+    Color? gold, Color? goldBannerBg, Color? danger, Color? navBg, Color? pill,
+    Color? ringTrack, List<Color>? grad,
   }) => MsColors(
     bg: bg ?? this.bg, bgGradTop: bgGradTop ?? this.bgGradTop, card: card ?? this.card,
-    cardBorder: cardBorder ?? this.cardBorder, textPrimary: textPrimary ?? this.textPrimary,
-    textSecondary: textSecondary ?? this.textSecondary, textMuted: textMuted ?? this.textMuted,
-    brand: brand ?? this.brand, accentOn: accentOn ?? this.accentOn, gold: gold ?? this.gold,
-    goldBannerBg: goldBannerBg ?? this.goldBannerBg, danger: danger ?? this.danger,
-    divider: divider ?? this.divider, navBg: navBg ?? this.navBg, pill: pill ?? this.pill,
-    ringTrack: ringTrack ?? this.ringTrack,
+    card2: card2 ?? this.card2, cardBorder: cardBorder ?? this.cardBorder,
+    divider: divider ?? this.divider,
+    textPrimary: textPrimary ?? this.textPrimary, textSecondary: textSecondary ?? this.textSecondary,
+    textMuted: textMuted ?? this.textMuted,
+    brand: brand ?? this.brand, brand2: brand2 ?? this.brand2, onBrand: onBrand ?? this.onBrand,
+    accentOn: accentOn ?? this.accentOn, warn: warn ?? this.warn,
+    gold: gold ?? this.gold, goldBannerBg: goldBannerBg ?? this.goldBannerBg,
+    danger: danger ?? this.danger, navBg: navBg ?? this.navBg, pill: pill ?? this.pill,
+    ringTrack: ringTrack ?? this.ringTrack, grad: grad ?? this.grad,
   );
 
   @override
@@ -102,13 +135,19 @@ class MsColors extends ThemeExtension<MsColors> {
     if (other is! MsColors) return this;
     Color c(Color a, Color b) => Color.lerp(a, b, t)!;
     return MsColors(
-      bg: c(bg, other.bg), bgGradTop: c(bgGradTop, other.bgGradTop), card: c(card, other.card),
-      cardBorder: c(cardBorder, other.cardBorder), textPrimary: c(textPrimary, other.textPrimary),
-      textSecondary: c(textSecondary, other.textSecondary), textMuted: c(textMuted, other.textMuted),
-      brand: c(brand, other.brand), accentOn: c(accentOn, other.accentOn), gold: c(gold, other.gold),
+      bg: c(bg, other.bg), bgGradTop: c(bgGradTop, other.bgGradTop),
+      card: c(card, other.card), card2: c(card2, other.card2),
+      cardBorder: c(cardBorder, other.cardBorder), divider: c(divider, other.divider),
+      textPrimary: c(textPrimary, other.textPrimary),
+      textSecondary: c(textSecondary, other.textSecondary),
+      textMuted: c(textMuted, other.textMuted),
+      brand: c(brand, other.brand), brand2: c(brand2, other.brand2),
+      onBrand: c(onBrand, other.onBrand), accentOn: c(accentOn, other.accentOn),
+      warn: c(warn, other.warn), gold: c(gold, other.gold),
       goldBannerBg: c(goldBannerBg, other.goldBannerBg), danger: c(danger, other.danger),
-      divider: c(divider, other.divider), navBg: c(navBg, other.navBg), pill: c(pill, other.pill),
+      navBg: c(navBg, other.navBg), pill: c(pill, other.pill),
       ringTrack: c(ringTrack, other.ringTrack),
+      grad: t < 0.5 ? grad : other.grad,
     );
   }
 }
@@ -145,7 +184,7 @@ ThemeData _base(Brightness b, MsColors ms) {
     ),
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(
-        backgroundColor: ms.brand, foregroundColor: b == Brightness.dark ? Colors.black : Colors.white,
+        backgroundColor: ms.brand, foregroundColor: ms.onBrand,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14), elevation: 0,
         textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),

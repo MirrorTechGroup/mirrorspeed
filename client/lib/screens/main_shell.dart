@@ -26,7 +26,7 @@ class MainShell extends StatelessWidget {
       bottomNavigationBar: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(24),
             child: BackdropFilter(
@@ -35,11 +35,11 @@ class MainShell extends StatelessWidget {
                 height: 66,
                 padding: const EdgeInsets.symmetric(horizontal: 6),
                 decoration: BoxDecoration(
-                  color: ms.navBg.withOpacity(0.78),
+                  color: ms.navBg,
                   borderRadius: BorderRadius.circular(24),
-                  border: Border.all(color: ms.divider),
-                  boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.25),
-                    blurRadius: 24, offset: const Offset(0, 10))],
+                  border: Border.all(color: ms.ringTrack),
+                  boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.35),
+                    blurRadius: 40, offset: const Offset(0, 20), spreadRadius: -20)],
                 ),
                 child: Row(children: [
                   _NavItem(icon: Icons.bolt_rounded, label: tr('主页', 'Home'),

@@ -19,7 +19,6 @@ import '../services/ad_service.dart';
 import '../services/free_node_service.dart';
 import '../brand.dart';
 import '../theme.dart';
-import '../widgets/ms_top_controls.dart';
 import '../version.dart';
 import '../utils/portal_link.dart';
 import '../utils/accel_store.dart';
@@ -93,24 +92,45 @@ class _ProfileScreenState extends State<ProfileScreen> {
       );
     }
 
+    final theme = context.watch<ThemeController>();
+    final ms = context.ms;
     return Scaffold(
-      backgroundColor: msNow.bg,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        title: Text(tr('我的','Me'),
-          style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-        centerTitle: false,
-        actions: const [Padding(padding: EdgeInsets.only(right: 16), child: MsTopControls())],
-      ),
+      backgroundColor: ms.bg,
       body: SafeArea(
+        bottom: false,
         child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+          padding: const EdgeInsets.fromLTRB(18, 0, 18, 110),
           child: Column(
             children: [
-              // ── 用户信息卡片 ────────────────────────────────
+              // .top：h2 + 明暗切换（.ib 圆角方钮），与其他 tab 页一致。
+              Padding(
+                padding: const EdgeInsets.fromLTRB(0, 14, 0, 14),
+                child: Row(children: [
+                  Text(tr('我的','Me'),
+                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800,
+                      letterSpacing: -0.2, color: ms.textPrimary)),
+                  const Spacer(),
+                  GestureDetector(
+                    onTap: () => theme.toggle(),
+                    child: Container(
+                      width: 38, height: 38, alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: ms.card, borderRadius: BorderRadius.circular(13),
+                        border: Border.all(color: ms.cardBorder)),
+                      child: Icon(theme.isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+                        size: 18, color: ms.textPrimary)),
+                  ),
+                ]),
+              ),
+
+              // ── 用户信息卡片（头像 + 邮箱 + 徽标 + 续费 | 到期/设备）──
               _InfoCard(children: [
                 _AvatarRow(email: email, isPaid: isPaid),
+                _MetaRow(
+                  expiresAt: auth.subExpiresAt,
+                  deviceCount: auth.configs.length,
+                  deviceMax: isPaid ? 8 : 4,
+                ),
               ]),
 
               const SizedBox(height: 16),
@@ -264,26 +284,27 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
               const SizedBox(height: 16),
 
-              // ── 退出登录 ────────────────────────────────────
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: () async {
-                    final ok = await _confirmLogout(context);
-                    if (!ok) return;
-                    if (vpn.isConnected) await vpn.disconnect();
-                    await auth.signOut();
-                  },
-                  style: OutlinedButton.styleFrom(
-                    side:           BorderSide(color: kDanger.withOpacity(0.5)),
-                    foregroundColor: kDanger,
-                    shape:          RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(12)),
-                    padding:        const EdgeInsets.symmetric(vertical: 14),
-                  ),
-                  icon:  const Icon(Icons.logout_rounded, size: 18),
-                  label: Text(tr('退出登录', 'Sign out'),
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+              // ── 退出登录（.lo：卡片底 + 红字居中）───────────────
+              GestureDetector(
+                onTap: () async {
+                  final ok = await _confirmLogout(context);
+                  if (!ok) return;
+                  if (vpn.isConnected) await vpn.disconnect();
+                  await auth.signOut();
+                },
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  decoration: BoxDecoration(
+                    color: msNow.card, borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: msNow.cardBorder)),
+                  child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    const Icon(Icons.logout_rounded, size: 18, color: kDanger),
+                    const SizedBox(width: 6),
+                    Text(tr('退出登录', 'Sign out'),
+                      style: const TextStyle(color: kDanger, fontSize: 14,
+                        fontWeight: FontWeight.w600)),
+                  ]),
                 ),
               ),
 
@@ -584,6 +605,44 @@ class _AvatarRow extends StatelessWidget {
   }
 }
 
+// ── 账号卡底部双栏（.mrow：到期 | 设备）─────────────────────────────
+class _MetaRow extends StatelessWidget {
+  final DateTime? expiresAt;
+  final int deviceCount, deviceMax;
+  const _MetaRow({required this.expiresAt, required this.deviceCount, required this.deviceMax});
+
+  @override
+  Widget build(BuildContext context) {
+    final ms = context.ms;
+    final d = expiresAt;
+    final expiry = d == null ? '—'
+        : '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+    Widget cell(String label, String value) => Expanded(child: Column(children: [
+      Text(label, style: TextStyle(fontSize: 10.5, color: ms.textSecondary)),
+      const SizedBox(height: 4),
+      Text(value, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700,
+        color: ms.textPrimary, fontFamily: 'monospace')),
+    ]));
+    return Container(
+      margin: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+      padding: const EdgeInsets.only(top: 12),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: ms.divider))),
+      child: Row(children: [
+        cell(tr('到期', 'Expires'), expiry),
+        Container(width: 1, height: 30, color: ms.divider),
+        cell(tr('设备', 'Devices'), '$deviceCount / $deviceMax'),
+      ]),
+    );
+  }
+}
+
+// .li>i：30px 圆角图标框（card2 底 + mut 图标）。
+Widget _liIcon(IconData icon) => Container(
+  width: 30, height: 30, alignment: Alignment.center,
+  decoration: BoxDecoration(color: msNow.card2, borderRadius: BorderRadius.circular(10)),
+  child: Icon(icon, size: 16, color: msNow.textMuted));
+
 // ── 信息行 ────────────────────────────────────────────────────
 class _InfoRow extends StatelessWidget {
   final IconData icon;
@@ -593,15 +652,15 @@ class _InfoRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
     child: Row(children: [
-      Icon(icon, size: 17, color: msNow.textMuted),
-      const SizedBox(width: 12),
+      _liIcon(icon),
+      const SizedBox(width: 11),
       Text(label,
-        style: TextStyle(color: msNow.textSecondary, fontSize: 14)),
+        style: TextStyle(color: msNow.textPrimary, fontSize: 13.5, fontWeight: FontWeight.w600)),
       const Spacer(),
       Text(value,
-        style: TextStyle(color: msNow.textPrimary, fontSize: 14, fontWeight: FontWeight.w500)),
+        style: TextStyle(color: msNow.textSecondary, fontSize: 12.5)),
     ]),
   );
 }
@@ -778,12 +837,12 @@ class _DnsRegionRowState extends State<_DnsRegionRow> {
   Widget build(BuildContext context) => InkWell(
     onTap: () => _pick(context),
     child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       child: Row(children: [
-        Icon(Icons.dns_outlined, size: 17, color: msNow.textMuted),
-        const SizedBox(width: 12),
+        _liIcon(Icons.dns_outlined),
+        const SizedBox(width: 11),
         Text(tr('DNS 方案', 'DNS scheme'),
-          style: TextStyle(color: msNow.textSecondary, fontSize: 14)),
+          style: TextStyle(color: msNow.textPrimary, fontSize: 13.5, fontWeight: FontWeight.w600)),
         const Spacer(),
         Text(_label(_r),
           style: TextStyle(color: msNow.brand, fontSize: 14, fontWeight: FontWeight.w600)),
@@ -849,10 +908,10 @@ class _LanguageRow extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
         child: Row(children: [
-          Icon(Icons.language_rounded, size: 17, color: msNow.textMuted),
-          const SizedBox(width: 12),
+          _liIcon(Icons.language_rounded),
+          const SizedBox(width: 11),
           Text(tr('语言', 'Language'),
-            style: TextStyle(color: msNow.textSecondary, fontSize: 14)),
+            style: TextStyle(color: msNow.textPrimary, fontSize: 13.5, fontWeight: FontWeight.w600)),
           const Spacer(),
           Text(_label(lc.override),
             style: TextStyle(color: msNow.brand, fontSize: 14, fontWeight: FontWeight.w600)),
@@ -912,12 +971,12 @@ class _ConnModeRow extends StatelessWidget {
   Widget build(BuildContext context) => InkWell(
     onTap: () => _pick(context),
     child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       child: Row(children: [
-        Icon(Icons.swap_horiz_rounded, size: 17, color: msNow.textMuted),
-        const SizedBox(width: 12),
+        _liIcon(Icons.swap_horiz_rounded),
+        const SizedBox(width: 11),
         Text(tr('连接模式', 'Connection mode'),
-          style: TextStyle(color: msNow.textSecondary, fontSize: 14)),
+          style: TextStyle(color: msNow.textPrimary, fontSize: 13.5, fontWeight: FontWeight.w600)),
         const Spacer(),
         Text(vpn.connModeLabel(vpn.connMode, Brand.isZh),
           style: TextStyle(color: msNow.brand, fontSize: 14, fontWeight: FontWeight.w600)),
@@ -951,9 +1010,10 @@ class _AppearanceRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
       child: Row(children: [
-        Icon(Icons.light_mode_outlined, size: 17, color: msNow.textMuted),
-        const SizedBox(width: 12),
-        Text(tr('外观', 'Appearance'), style: TextStyle(color: msNow.textSecondary, fontSize: 14)),
+        _liIcon(Icons.light_mode_outlined),
+        const SizedBox(width: 11),
+        Text(tr('外观', 'Appearance'), style: TextStyle(color: msNow.textPrimary, fontSize: 13.5,
+          fontWeight: FontWeight.w600)),
         const Spacer(),
         Container(
           padding: const EdgeInsets.all(3),
@@ -1014,24 +1074,42 @@ class _SwitchRowState extends State<_SwitchRow> {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
     child: Row(children: [
-      Icon(widget.icon, size: 17, color: msNow.textMuted),
-      const SizedBox(width: 12),
+      _liIcon(widget.icon),
+      const SizedBox(width: 11),
       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(widget.label, style: TextStyle(color: msNow.textSecondary, fontSize: 14)),
+        Text(widget.label, style: TextStyle(color: msNow.textPrimary, fontSize: 13.5,
+          fontWeight: FontWeight.w600)),
         Padding(padding: const EdgeInsets.only(top: 2),
           child: Text(widget.hint,
-            style: TextStyle(fontSize: 11, color: msNow.textSecondary.withOpacity(0.4)))),
+            style: TextStyle(fontSize: 10.5, color: msNow.textSecondary, height: 1.4))),
       ])),
       const SizedBox(width: 8),
-      Switch.adaptive(
-        value: _v,
-        activeColor: msNow.brand,
-        onChanged: (nv) async {
+      // .sw：44×26 胶囊开关（设计稿样式）
+      GestureDetector(
+        onTap: () async {
+          final nv = !_v;
           setState(() => _v = nv);
           await widget.save(nv);
         },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          width: 44, height: 26,
+          decoration: BoxDecoration(
+            color: _v ? msNow.brand : msNow.ringTrack,
+            borderRadius: BorderRadius.circular(26)),
+          child: AnimatedAlign(
+            duration: const Duration(milliseconds: 200),
+            alignment: _v ? Alignment.centerRight : Alignment.centerLeft,
+            child: Container(
+              width: 20, height: 20,
+              margin: const EdgeInsets.symmetric(horizontal: 3),
+              decoration: const BoxDecoration(
+                color: Colors.white, shape: BoxShape.circle,
+                boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 2))])),
+          ),
+        ),
       ),
     ]),
   );
@@ -1047,17 +1125,16 @@ class _ActionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => InkWell(
     onTap:        onTap,
-    borderRadius: BorderRadius.circular(16),
     child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       child: Row(children: [
-        Icon(icon, size: 17, color: msNow.textMuted),
-        const SizedBox(width: 12),
+        _liIcon(icon),
+        const SizedBox(width: 11),
         Text(label,
-          style: TextStyle(color: msNow.textSecondary, fontSize: 14)),
+          style: TextStyle(color: msNow.textPrimary, fontSize: 13.5, fontWeight: FontWeight.w600)),
         const Spacer(),
         Icon(Icons.chevron_right_rounded,
-          size: 18, color: msNow.textSecondary.withOpacity(0.2)),
+          size: 18, color: msNow.textMuted),
       ]),
     ),
   );

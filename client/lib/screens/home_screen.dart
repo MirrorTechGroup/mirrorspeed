@@ -15,14 +15,11 @@ import '../models/free_node.dart';
 import '../models/server_config.dart';
 import '../utils/free_country.dart';
 import '../providers/vpn_provider.dart';
-import '../services/ad_service.dart';
+import '../services/egress_probe.dart';
 import '../brand.dart';
-import '../env.dart';
 import '../theme.dart';
 import '../app.dart' show rootMessengerKey;
-
-// 广告仅在 Android/iOS 可用（AdMob 不支持 Windows/桌面）。
-bool get _adsSupported => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+import '../widgets/ad_time_strip.dart';
 
 // 返回键 → 退到后台（不退出应用，VPN 保持运行）。
 const MethodChannel _lifecycleChannel = MethodChannel('com.mirrorspeed.app/lifecycle');
@@ -92,150 +89,165 @@ class HomeScreen extends StatelessWidget {
       }
     }
 
-    // 状态副标题（不使用「连接已加密」）。
-    final String statusText = showShared
-        ? (connected ? '${tr('已连接', 'Connected')} · ${tr('免费节点', 'Free')}'
-           : disconnecting ? tr('断 开 中', 'DISCONNECTING')
-           : connecting ? tr('正 在 建 立 安 全 隧 道', 'ESTABLISHING SECURE TUNNEL')
-           : tr('未 连 接', 'DISCONNECTED'))
-        : (vpn.isConnected ? '${tr('已连接', 'Connected')} · ${vpn.statusLine}'
-           : disconnecting ? tr('断 开 中', 'DISCONNECTING')
-           : connecting ? tr('正 在 建 立 安 全 隧 道', 'ESTABLISHING SECURE TUNNEL')
-           : tr('未 连 接', 'DISCONNECTED'));
+    // 会员判定与免费试用状态。
+    final isPaid = auth.isLoggedIn && auth.dailyQuotaBytes == null && auth.dailyQuotaSeconds == null;
+    final usedUp = vpn.quotaExceeded && !vpn.isConnected;
+
+    // 当前节点卡数据。
+    final sNode = shared.active ?? shared.selected;
+    final flag = showShared
+        ? (sNode != null ? freeCountryFlag(freeCountryKey(sNode.name)) : '⚡')
+        : (server?.flagEmoji ?? '');
+    final nodeName = showShared
+        ? (sNode != null ? _sharedNodeName(sNode) : tr('智能选择', 'Auto select'))
+        : (server != null ? server.displayLabel(Brand.isZh) : tr('未选择', 'Not selected'));
 
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) { if (!didPop) _moveAppToBackground(); },
       child: Scaffold(
         body: Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter, end: Alignment.bottomCenter,
-              colors: [ms.bgGradTop, ms.bg],
-            ),
-          ),
+          color: ms.bg,
           child: SafeArea(
             bottom: false,
-            child: SingleChildScrollView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              // 底部留足空间清开悬浮底部导航（extendBody），并保证内容可上滑。
-              padding: const EdgeInsets.only(bottom: 110),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const _Header(),
-
-                  // 运营 banner（通告 / 更新 / 到期）
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    child: Column(children: [
-                      if (auth.announcement != null) _AnnouncementBanner(data: auth.announcement!),
-                      if (auth.updateAvailable) _UpdateBanner(version: auth.latestVersion!),
-                      if (auth.daysUntilExpiry != null && auth.daysUntilExpiry! <= 7)
-                        _ExpiryBanner(days: auth.daysUntilExpiry!),
-                    ]),
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  // 当前节点卡片
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    child: Builder(builder: (_) {
-                      final sNode = shared.active ?? shared.selected;
-                      final flag = showShared
-                          ? (sNode != null ? freeCountryFlag(freeCountryKey(sNode.name)) : '')
-                          : (server?.flagEmoji ?? '');
-                      final name = showShared
-                          ? (sNode != null ? _sharedNodeName(sNode) : tr('未选择', 'Not selected'))
-                          : (server != null ? server.displayLabel(Brand.isZh) : tr('未选择', 'Not selected'));
-                      return _CurrentNodeCard(
-                        flag: flag,
-                        label: tr('当前节点', 'Current node'),
-                        title: name,
-                        tier: showShared ? tr('免费', 'Free') : tr('优质', 'Premium'),
-                        tierGold: !showShared,
-                        latencyMs: showShared ? _sharedPing(shared) : server?.displayLatencyMs,
-                        onTap: () => context.go('/servers'),
-                      );
-                    }),
-                  ),
-
-                  const SizedBox(height: 4),
-
-                  _HeroConnect(
-                    connected: connected, connecting: connecting, disconnecting: disconnecting,
-                    onTap: (connecting || disconnecting) ? null : onConnect,
-                  ),
-
-                  const SizedBox(height: 8),
-
-                  Center(child: Text(statusText,
-                    style: TextStyle(
-                      fontSize: 12, letterSpacing: 2, fontWeight: FontWeight.w600,
-                      color: connected ? ms.accentOn : ms.textSecondary))),
-
-                  const SizedBox(height: 16),
-
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    child: _StatsRow(
-                      connected: connected,
-                      pingMs: showShared ? _sharedPing(shared)
-                          : (vpn.isConnected ? (vpn.connectedPingMs ?? server?.displayLatencyMs) : server?.displayLatencyMs),
-                      // 速率：优质节点读 WireGuard 计数；免费节点在原生实现了计量的
-                      // 平台(iOS/macOS 读 utun 接口字节)也显示，未实现的平台
-                      // (安卓/Windows)保持「—」，避免显示误导性的 0。
-                      upStr:   showShared
-                          ? (shared.speedAvailable ? shared.uploadSpeedStr : '—')
-                          : (vpn.isConnected ? vpn.uploadSpeedStr : '—'),
-                      downStr: showShared
-                          ? (shared.speedAvailable ? shared.downloadSpeedStr : '—')
-                          : (vpn.isConnected ? vpn.downloadSpeedStr : '—'),
-                    ),
-                  ),
-
-                  if (Brand.showSmartRouting) ...[
-                    const SizedBox(height: 14),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      child: Opacity(
-                        opacity: (connected || connecting) ? 0.45 : 1.0,
-                        child: _RoutingModeToggle(
-                          mode: vpn.routingMode,
-                          onChanged: (m) {
-                            if (connected || connecting) {
-                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                                content: Text(tr('请先断开连接再切换模式', 'Disconnect first to switch mode')),
-                                duration: const Duration(seconds: 2)));
-                              return;
-                            }
-                            vpn.setRoutingMode(m);
-                          },
-                        ),
+            child: Stack(children: [
+              // 顶部薄荷光晕（连接时增亮）——设计稿 .glow。
+              Positioned(
+                top: -140, left: 0, right: 0,
+                child: IgnorePointer(
+                  child: Center(child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 600),
+                    opacity: connected ? 1.0 : 0.35,
+                    child: Container(
+                      width: 420, height: 420,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: RadialGradient(colors: [
+                          ms.brand.withOpacity(0.16), Colors.transparent],
+                          stops: const [0.0, 0.62]),
                       ),
                     ),
-                  ],
-
-                  // 免费时长卡片（正常 / 用完两种态）——非会员且非超流量挂起时显示。
-                  if (vpn.isFreeTrial || (vpn.quotaExceeded && !vpn.isConnected)) ...[
-                    const SizedBox(height: 14),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      child: _FreeTimeCard(usedUp: vpn.quotaExceeded && !vpn.isConnected),
-                    ),
-                  ],
-
-                  if (auth.isSuspended) ...[
-                    const SizedBox(height: 12),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      child: _QuotaSuspendedBanner(),
-                    ),
-                  ],
-                ],
+                  )),
+                ),
               ),
-            ),
+              SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                // 底部留足空间清开悬浮底部导航（extendBody），并保证内容可上滑。
+                padding: const EdgeInsets.only(bottom: 110),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const _Header(),
+
+                    // 运营 banner（通告 / 更新 / 到期）
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 18),
+                      child: Column(children: [
+                        if (auth.announcement != null) _AnnouncementBanner(data: auth.announcement!),
+                        if (auth.updateAvailable) _UpdateBanner(version: auth.latestVersion!),
+                        if (auth.daysUntilExpiry != null && auth.daysUntilExpiry! <= 7)
+                          _ExpiryBanner(days: auth.daysUntilExpiry!),
+                      ]),
+                    ),
+
+                    // 大圆环连接钮（含轨道环 / 光点 / 状态 / 计时）
+                    _HeroOrb(
+                      connected: connected,
+                      connecting: connecting,
+                      disconnecting: disconnecting,
+                      elapsed: vpn.elapsedFormatted,   // 免费连接也走同一 VpnProvider 计时器
+                      onTap: (connecting || disconnecting) ? null : onConnect,
+                    ),
+
+                    // secl：连接后出口 IP · 地区 · 运营商；未连接提示语。
+                    _SecLine(connected: connected, server: showShared ? null : server,
+                      sharedNode: showShared ? sNode : null),
+
+                    // 当前节点卡片
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 18),
+                      child: _CurrentNodeCard(
+                        flag: flag,
+                        label: tr('当前节点', 'Current node'),
+                        title: nodeName,
+                        tier: showShared ? tr('免费', 'Free') : tr('优质', 'Premium'),
+                        premium: !showShared,
+                        latencyMs: showShared ? _sharedPing(shared) : server?.displayLatencyMs,
+                        onTap: () => context.go('/servers'),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // 三栏数据：延迟 / 下载 / 上传
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 18),
+                      child: _StatsRow(
+                        pingMs: showShared ? _sharedPing(shared)
+                            : (vpn.isConnected ? (vpn.connectedPingMs ?? server?.displayLatencyMs) : server?.displayLatencyMs),
+                        // 速率：优质节点读引擎计数；免费节点在原生实现了计量的平台(iOS/macOS
+                        // 读 utun 接口字节)也显示，未实现的平台(安卓/Windows)保持「—」。
+                        downStr: showShared
+                            ? (shared.speedAvailable ? shared.downloadSpeedStr : '—')
+                            : (vpn.isConnected ? vpn.downloadSpeedStr : '—'),
+                        upStr: showShared
+                            ? (shared.speedAvailable ? shared.uploadSpeedStr : '—')
+                            : (vpn.isConnected ? vpn.uploadSpeedStr : '—'),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    if (Brand.showSmartRouting)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        child: Opacity(
+                          opacity: (connected || connecting) ? 0.45 : 1.0,
+                          child: _RoutingModeToggle(
+                            mode: vpn.routingMode,
+                            onChanged: (m) {
+                              if (connected || connecting) {
+                                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                                  content: Text(tr('请先断开连接再切换模式', 'Disconnect first to switch mode')),
+                                  duration: const Duration(seconds: 2)));
+                                return;
+                              }
+                              vpn.setRoutingMode(m);
+                            },
+                          ),
+                        ),
+                      ),
+
+                    // 底条：免费 → 优质时长 + 看广告；会员 → 尊享会员到期条。
+                    if (isPaid) ...[
+                      const SizedBox(height: 12),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        child: MemberStrip(expiresAt: auth.subExpiresAt),
+                      ),
+                    ] else if (auth.isLoggedIn && (vpn.isFreeTrial || usedUp)) ...[
+                      const SizedBox(height: 12),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        child: Column(children: [
+                          const AdTimeStrip(),
+                          if (usedUp) ...[
+                            const SizedBox(height: 10),
+                            _UseFreeNodeBtn(),
+                          ],
+                        ]),
+                      ),
+                    ],
+
+                    if (auth.isSuspended) ...[
+                      const SizedBox(height: 12),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 18),
+                        child: _QuotaSuspendedBanner(),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ]),
           ),
         ),
       ),
@@ -283,7 +295,7 @@ class HomeScreen extends StatelessWidget {
   }
 }
 
-// ── 头部：Logo + 名称 | 语言胶囊 + 明暗切换 ────────────────────────────────
+// ── 头部：Logo + 名称 | 明暗切换（.ib 圆角方钮）──────────────────────────
 class _Header extends StatelessWidget {
   const _Header();
   @override
@@ -291,59 +303,312 @@ class _Header extends StatelessWidget {
     final ms = context.ms;
     final theme = context.watch<ThemeController>();
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 2),
+      padding: const EdgeInsets.fromLTRB(18, 10, 18, 4),
       child: Row(children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: Image.asset('assets/icon/app_icon.png', width: 40, height: 40, fit: BoxFit.cover),
+        Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(11),
+            boxShadow: [BoxShadow(color: ms.brand.withOpacity(0.5),
+              blurRadius: 16, offset: const Offset(0, 6))]),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(11),
+            child: Image.asset('assets/icon/app_icon.png', width: 38, height: 38, fit: BoxFit.cover)),
         ),
-        const SizedBox(width: 12),
+        const SizedBox(width: 10),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(Brand.appName, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: ms.textPrimary)),
-          Text('MIRROR SPEED', style: TextStyle(fontSize: 9, letterSpacing: 2.5, color: ms.textMuted)),
+          Text(Brand.isZh ? '镜速' : Brand.appName,
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, letterSpacing: 0.4,
+              color: ms.textPrimary)),
+          Text('MIRROR SPEED', style: TextStyle(
+            fontSize: 8, letterSpacing: 2.6, fontWeight: FontWeight.w600,
+            color: ms.textSecondary, fontFamily: 'monospace')),
         ])),
-        // 明暗切换
-        _PillButton(
-          circle: true,
+        // 明暗切换（.ib：38×38 圆角方钮）
+        GestureDetector(
           onTap: () => theme.toggle(),
-          child: Icon(theme.isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
-            size: 17, color: ms.textSecondary),
+          child: Container(
+            width: 38, height: 38, alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: ms.card, borderRadius: BorderRadius.circular(13),
+              border: Border.all(color: ms.cardBorder)),
+            child: Icon(theme.isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+              size: 18, color: ms.textPrimary)),
         ),
       ]),
     );
   }
 }
 
-class _PillButton extends StatelessWidget {
-  final Widget child;
-  final VoidCallback onTap;
-  final bool circle;
-  const _PillButton({required this.child, required this.onTap, this.circle = false});
+// ── 大圆环连接钮（设计稿 .orbw/.orb：轨道环 + 虚线环 + 光点 + 流光环 + 状态）─
+class _HeroOrb extends StatefulWidget {
+  final bool connected, connecting, disconnecting;
+  final String elapsed;
+  final VoidCallback? onTap;
+  const _HeroOrb({required this.connected, required this.connecting,
+    this.disconnecting = false, this.elapsed = '', this.onTap});
+  @override State<_HeroOrb> createState() => _HeroOrbState();
+}
+
+class _HeroOrbState extends State<_HeroOrb> with TickerProviderStateMixin {
+  // 注意：**不要**在这里就 ..repeat()。原先无条件永久运行，即使按钮没在转
+  // 控制器照样每帧驱动 AnimatedBuilder 重建 → 界面满帧重绘却什么都没变。
+  // 手机上被廉价 GPU 掩盖了，Intel Mac 上实测空闲烧 60~78% CPU。
+  // 现在按需启停（见 _syncAnim），且不转时根本不包 AnimatedBuilder。
+  late final AnimationController _spin =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 2400));
+  late final AnimationController _orbit =
+      AnimationController(vsync: this, duration: const Duration(seconds: 40));
+  @override void dispose() { _spin.dispose(); _orbit.dispose(); super.dispose(); }
+
+  /// 只在需要转的时候让 ticker 跑。幂等，可每帧调用。
+  void _syncAnim({required bool spin, required bool orbit}) {
+    if (spin) { if (!_spin.isAnimating) _spin.repeat(); }
+    else if (_spin.isAnimating) _spin.stop();
+    if (orbit) { if (!_orbit.isAnimating) _orbit.repeat(); }
+    else if (_orbit.isAnimating) _orbit.stop();
+  }
+
   @override
   Widget build(BuildContext context) {
     final ms = context.ms;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: circle ? 40 : null, height: 40,
-        alignment: Alignment.center,
-        padding: circle ? null : const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(
-          color: ms.pill,
-          borderRadius: BorderRadius.circular(circle ? 20 : 20),
-          border: Border.all(color: ms.cardBorder),
+    final active = widget.connected;
+    final busy = widget.connecting || widget.disconnecting;
+    // 装饰动画仅移动端开：桌面（macOS/Windows）低配机上实测烧 60~78% CPU。
+    final canAnimate = !kIsWeb && !(Platform.isMacOS || Platform.isWindows);
+    final spin = canAnimate && widget.connecting;              // 流光环 2.4s
+    final orbit = canAnimate && active;                        // 虚线环 + 轨道光点
+    _syncAnim(spin: spin, orbit: orbit);
+
+    // ── 流光环（SweepGradient 外圈）：连接中旋转，已连接静止全渐变，未连接素环。
+    Widget ring() {
+      final Widget ringCircle = active || widget.connecting
+          ? Container(width: 184, height: 184, decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: SweepGradient(
+                colors: active
+                    ? [ms.grad[0], ms.grad[1], ms.grad[0]]
+                    : [ms.grad[0], ms.grad[1], ms.grad[0], Colors.transparent],
+                stops: active ? const [0.0, 0.5, 1.0] : const [0.0, 0.3, 0.6, 0.6001],
+              )))
+          : Container(width: 184, height: 184, decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: ms.ringTrack, width: 1.2)));
+      if (!spin) return ringCircle;
+      return AnimatedBuilder(
+        animation: _spin,
+        builder: (_, __) => Transform.rotate(
+          angle: _spin.value * 2 * math.pi, child: ringCircle));
+    }
+
+    // ── 虚线中环（206px，40s 慢转）。
+    Widget dashedRing() {
+      final d = SizedBox(width: 206, height: 206,
+        child: CustomPaint(painter: _DashedCirclePainter(color: ms.ringTrack)));
+      if (!orbit) return Opacity(opacity: 0.8, child: d);
+      return AnimatedBuilder(
+        animation: _orbit,
+        builder: (_, __) => Opacity(opacity: 0.8,
+          child: Transform.rotate(angle: _orbit.value * 2 * math.pi, child: d)));
+    }
+
+    // ── 轨道光点（250px 轨道，连接态可见）：mint 9s 正向 / cyan 14s 反向。
+    Widget orbitDot(double turns, Color color) {
+      final dot = SizedBox(width: 250, height: 250,
+        child: Align(alignment: Alignment.topCenter,
+          child: Container(width: 8, height: 8, decoration: BoxDecoration(
+            shape: BoxShape.circle, color: color,
+            boxShadow: [BoxShadow(color: color, blurRadius: 14)]))));
+      return AnimatedBuilder(
+        animation: _orbit,
+        builder: (_, __) => Transform.rotate(
+          angle: _orbit.value * 2 * math.pi * turns, child: dot));
+    }
+
+    // ── 核心圆（158px）：径向渐变底 + 电源图标 + 状态 + 计时。
+    final isDark = context.read<ThemeController>().isDark;
+    final coreColors = active
+        ? (isDark ? const [Color(0xFF1C3A35), Color(0xFF07140F)]
+                  : const [Color(0xFF2BE0AC), Color(0xFF0C9C79)])
+        : (isDark ? const [Color(0xFF1B2326), Color(0xFF0B1114)]
+                  : const [Color(0xFFFFFFFF), Color(0xFFE6EEEC)]);
+    final contentColor = active
+        ? (isDark ? ms.brand : Colors.white)
+        : ms.textSecondary;
+    final stText = active ? tr('已连接', 'Connected')
+        : widget.disconnecting ? tr('断开中', 'Stopping')
+        : widget.connecting ? tr('正在连接', 'Connecting')
+        : tr('点击连接', 'Tap to connect');
+    final tmText = active
+        ? (widget.elapsed.isNotEmpty ? widget.elapsed : '00:00')
+        : widget.connecting ? tr('握手中…', 'Handshaking…')
+        : widget.disconnecting ? '…'
+        : tr('未连接', 'Not connected');
+
+    return SizedBox(
+      height: 244,
+      child: Stack(alignment: Alignment.center, children: [
+        // 素轨道环（250px）。
+        Container(width: 250, height: 250, decoration: BoxDecoration(
+          shape: BoxShape.circle, border: Border.all(color: ms.cardBorder))),
+        dashedRing(),
+        if (active) ...[
+          orbitDot(40 / 9, ms.brand),       // 9s 一圈
+          orbitDot(-(40 / 14), ms.brand2),  // 14s 反向
+        ],
+        // orb 本体：184 渐变环 + 158 核心。
+        GestureDetector(
+          onTap: widget.onTap,
+          child: SizedBox(width: 184, height: 184,
+            child: Stack(alignment: Alignment.center, children: [
+              ring(),
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 400),
+                width: 158, height: 158,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    center: const Alignment(-0.4, -0.5), radius: 1.15,
+                    colors: coreColors),
+                  border: Border.all(
+                    color: active ? ms.brand.withOpacity(0.35) : ms.ringTrack),
+                  boxShadow: active
+                      ? [BoxShadow(color: ms.brand.withOpacity(0.45),
+                          blurRadius: 60, spreadRadius: -10)]
+                      : [BoxShadow(color: Colors.black.withOpacity(isDark ? 0.5 : 0.08),
+                          blurRadius: 30, offset: const Offset(0, 15)),
+                         const BoxShadow(color: Color(0x0DFFFFFF),
+                          blurRadius: 0, offset: Offset(0, -2), spreadRadius: -1)],
+                ),
+                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  busy
+                      ? SizedBox(width: 40, height: 40,
+                          child: CircularProgressIndicator(strokeWidth: 3,
+                            color: active ? contentColor : ms.brand))
+                      : Icon(Icons.power_settings_new_rounded,
+                          size: 40, color: active ? contentColor : ms.textMuted),
+                  const SizedBox(height: 5),
+                  Text(stText, style: TextStyle(fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: active ? contentColor : ms.textPrimary)),
+                  Text(tmText, style: TextStyle(fontSize: 12,
+                    fontFamily: 'monospace', letterSpacing: 0.8,
+                    color: active
+                        ? (isDark ? ms.textSecondary : Colors.white.withOpacity(0.85))
+                        : ms.textMuted)),
+                ]),
+              ),
+            ])),
         ),
-        child: child,
-      ),
+      ]),
     );
   }
 }
 
-// ── 当前节点卡片（国旗框 + 当前节点标签 + 名称 + 等级标 + 延迟 + 箭头）─────────
+// 虚线圆环画笔（.orbw .rg.r2）。
+class _DashedCirclePainter extends CustomPainter {
+  final Color color;
+  _DashedCirclePainter({required this.color});
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color..strokeWidth = 1.0..style = PaintingStyle.stroke;
+    final r = size.width / 2 - 1;
+    final c = Offset(size.width / 2, size.height / 2);
+    const seg = 5.0, gap = 5.0;
+    final step = (seg + gap) / r;
+    for (double a = 0; a < 2 * math.pi; a += step) {
+      canvas.drawArc(Rect.fromCircle(center: c, radius: r), a, seg / r, false, paint);
+    }
+  }
+  @override
+  bool shouldRepaint(covariant _DashedCirclePainter old) => old.color != color;
+}
+
+// ── secl：出口安全行（连接后 IP · 地区 · 运营商）──────────────────────────
+class _SecLine extends StatefulWidget {
+  final bool connected;
+  final ServerConfig? server;
+  final FreeNode? sharedNode;
+  const _SecLine({required this.connected, this.server, this.sharedNode});
+  @override State<_SecLine> createState() => _SecLineState();
+}
+
+class _SecLineState extends State<_SecLine> {
+  EgressInfo? _info;
+  bool _probing = false;
+
+  @override
+  void didUpdateWidget(covariant _SecLine old) {
+    super.didUpdateWidget(old);
+    if (widget.connected && !old.connected) _probe();
+    if (!widget.connected && old.connected) {
+      EgressProbe.instance.reset();
+      setState(() => _info = null);
+    }
+    if (widget.connected && widget.server?.id != old.server?.id) _probe(force: true);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.connected) _probe();
+  }
+
+  Future<void> _probe({bool force = false}) async {
+    if (_probing) return;
+    _probing = true;
+    final info = await EgressProbe.instance.probe(force: force);
+    if (mounted) setState(() => _info = info);
+    _probing = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ms = context.ms;
+    if (!widget.connected) {
+      return Center(child: Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.shield_outlined, size: 13, color: ms.brand),
+          const SizedBox(width: 5),
+          Text(tr('轻点圆环开始加速', 'Tap the ring to accelerate'),
+            style: TextStyle(fontSize: 11.5, color: ms.textSecondary)),
+        ])));
+    }
+    // 已连接：优先真实出口探测，探测中/失败回落到节点自身信息。
+    String text;
+    if (_info != null) {
+      text = 'IP ${_info!.ip}'
+          + (_info!.place.isNotEmpty ? ' · ${_info!.place}' : '')
+          + (_info!.isp.isNotEmpty ? ' · ${_info!.isp}' : '');
+    } else if (widget.sharedNode != null) {
+      final key = freeCountryKey(widget.sharedNode!.name);
+      text = 'IP ${widget.sharedNode!.server}'
+          + (key.isNotEmpty ? ' · ${freeCountryLabel(key, Brand.isZh)}' : '');
+    } else if (widget.server != null) {
+      final s = widget.server!;
+      final loc = s.location.isNotEmpty ? ' ${s.location}' : '';
+      text = 'IP ${s.endpoint} · ${countryLabel(s.isoCountry, Brand.isZh)}$loc';
+    } else {
+      text = '…';
+    }
+    return Center(child: Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(Icons.lock_outline_rounded, size: 13, color: ms.brand),
+        const SizedBox(width: 5),
+        Flexible(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 11.5, color: ms.textSecondary,
+            fontFamily: 'monospace'))),
+      ])));
+  }
+}
+
+// ── 当前节点卡片（.node：国旗框 + 当前节点 + 名称 + 等级标 + 延迟 + 箭头）───
 Color msLatencyColor(BuildContext c, int? ms) {
   final t = c.ms;
   if (ms == null) return t.textMuted;
-  return ms < 80 ? t.accentOn : ms < 160 ? t.gold : t.danger;
+  return ms < 80 ? t.accentOn : ms < 160 ? t.warn : t.danger;
 }
 
 class _CurrentNodeCard extends StatelessWidget {
@@ -351,25 +616,25 @@ class _CurrentNodeCard extends StatelessWidget {
   final String label;
   final String title;
   final String tier;
-  final bool tierGold;   // true=优质(金) / false=免费(薄荷)
+  final bool premium;   // true=优质(薄荷标) / false=免费(灰标)
   final int? latencyMs;
   final VoidCallback onTap;
   const _CurrentNodeCard({
     required this.flag, required this.label, required this.title,
-    required this.tier, required this.tierGold, this.latencyMs, required this.onTap});
+    required this.tier, required this.premium, this.latencyMs, required this.onTap});
   @override
   Widget build(BuildContext context) {
     final ms = context.ms;
-    final tierColor = tierGold ? ms.gold : ms.brand;
+    final tierColor = premium ? ms.brand : ms.textMuted;
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-        decoration: BoxDecoration(color: ms.card, borderRadius: BorderRadius.circular(16),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        decoration: BoxDecoration(color: ms.card, borderRadius: BorderRadius.circular(22),
           border: Border.all(color: ms.cardBorder)),
         child: Row(children: [
-          Container(width: 42, height: 42, alignment: Alignment.center,
-            decoration: BoxDecoration(color: ms.bg, borderRadius: BorderRadius.circular(12),
+          Container(width: 40, height: 40, alignment: Alignment.center,
+            decoration: BoxDecoration(color: ms.card2, borderRadius: BorderRadius.circular(13),
               border: Border.all(color: ms.cardBorder)),
             child: flag.isNotEmpty
                 ? Text(flag, style: const TextStyle(fontSize: 22))
@@ -378,158 +643,52 @@ class _CurrentNodeCard extends StatelessWidget {
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 11, color: ms.textSecondary)),
-            const SizedBox(height: 3),
+            const SizedBox(height: 2),
             Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: ms.textPrimary)),
           ])),
           Container(
-            margin: const EdgeInsets.only(right: 8),
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-            decoration: BoxDecoration(color: tierColor.withOpacity(0.15),
-              borderRadius: BorderRadius.circular(6)),
-            child: Text(tier, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: tierColor)),
+            margin: const EdgeInsets.only(right: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: premium ? ms.brand.withOpacity(0.15) : ms.card2,
+              borderRadius: BorderRadius.circular(5)),
+            child: Text(tier, style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700,
+              letterSpacing: 0.4, color: tierColor)),
           ),
           if (latencyMs != null) ...[
-            Text('${latencyMs}ms', style: TextStyle(fontSize: 13,
+            Text('${latencyMs}', style: TextStyle(fontSize: 17, height: 1,
               color: msLatencyColor(context, latencyMs), fontWeight: FontWeight.w700,
               fontFeatures: const [FontFeature.tabularFigures()])),
-            const SizedBox(width: 4),
-          ],
-          Icon(Icons.chevron_right_rounded, color: ms.textMuted, size: 20),
+            Text('ms', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600,
+              color: msLatencyColor(context, latencyMs))),
+            const SizedBox(width: 6),
+          ] else
+            Text('—', style: TextStyle(fontSize: 15, color: ms.textMuted)),
+          const SizedBox(width: 2),
+          Icon(Icons.chevron_right_rounded, color: ms.textMuted, size: 18),
         ]),
       ),
     );
   }
 }
 
-// ── 中心连接按钮（同心旋转光环）────────────────────────────────────────────
-class _HeroConnect extends StatefulWidget {
-  final bool connected, connecting, disconnecting;
-  final VoidCallback? onTap;
-  const _HeroConnect({required this.connected, required this.connecting, this.disconnecting = false, this.onTap});
-  @override State<_HeroConnect> createState() => _HeroConnectState();
-}
-
-class _HeroConnectState extends State<_HeroConnect> with SingleTickerProviderStateMixin {
-  // 注意：**不要**在这里就 ..repeat()。原先无条件永久运行，即使按钮没在转
-  // （spin=false、角度恒 0），控制器照样每帧驱动 AnimatedBuilder 重建 → 界面满帧
-  // 重绘却什么都没变。手机上被廉价 GPU 掩盖了，Intel Mac 上实测空闲烧 60~78% CPU。
-  // 现在按 spin 启停（见 _syncRing），且不转时根本不包 AnimatedBuilder。
-  late final AnimationController _ring =
-      AnimationController(vsync: this, duration: const Duration(seconds: 16));
-  @override void dispose() { _ring.dispose(); super.dispose(); }
-
-  /// 只在需要转的时候让 ticker 跑。幂等，可每帧调用。
-  void _syncRing(bool spin) {
-    if (spin) {
-      if (!_ring.isAnimating) _ring.repeat();
-    } else if (_ring.isAnimating) {
-      _ring.stop();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final ms = context.ms;
-    final active = widget.connected;
-    final busy = widget.connecting || widget.disconnecting;
-    // 强调色：已连接=绿；连接中=品牌薄荷；未连接=品牌薄荷（弱）。
-    final c = active ? ms.accentOn : ms.brand;
-    // 圆环旋转纯装饰，代价却是 60fps 持续重绘。桌面端（macOS/Windows）关掉：
-    // 低配 Intel Mac 上实测连接期间烧 60~78% CPU，机器明显发卡；移动端保留动效。
-    final spin = active || busy;
-    final animate = spin && !kIsWeb && !(Platform.isMacOS || Platform.isWindows);
-    _syncRing(animate);
-    Widget ringW(double size, double op, double mul) {
-      final ring = Container(width: size, height: size, decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        border: Border.all(color: (spin ? c : ms.textMuted).withOpacity(op), width: 1.3)));
-      // 不转时返回静态圆环：不订阅动画、不参与每帧重建。
-      if (!animate) return ring;
-      return AnimatedBuilder(
-        animation: _ring,
-        builder: (_, __) => Transform.rotate(
-          angle: _ring.value * 2 * math.pi * mul,
-          child: ring,
-        ),
-      );
-    }
-    // 轨道光点（仅连接态、仅移动端动画）：沿圆环绕行的发光小点。
-    Widget dotW(double size, double mul, Color color) {
-      final dot = SizedBox(
-        width: size, height: size,
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: Container(width: 8, height: 8, decoration: BoxDecoration(
-            shape: BoxShape.circle, color: color,
-            boxShadow: [BoxShadow(color: color, blurRadius: 12, spreadRadius: 1)])),
-        ),
-      );
-      return AnimatedBuilder(
-        animation: _ring,
-        builder: (_, __) => Transform.rotate(angle: _ring.value * 2 * math.pi * mul, child: dot),
-      );
-    }
-    // 中心圆：已连接=实心绿；否则=卡片色。
-    final centerBg = active ? c : ms.card;
-    final iconTextColor = active
-        ? (context.read<ThemeController>().isDark ? const Color(0xFF0B1517) : Colors.white)
-        : ms.textPrimary;
-    return SizedBox(
-      height: 210,
-      child: Center(child: Stack(alignment: Alignment.center, children: [
-        Container(width: 176, height: 176, decoration: BoxDecoration(shape: BoxShape.circle,
-          boxShadow: [BoxShadow(color: c.withOpacity(active ? 0.28 : 0.12), blurRadius: 60, spreadRadius: 6)])),
-        ringW(196, 0.30, 1.0),
-        ringW(162, 0.45, -1.4),
-        if (active && animate) ...[
-          dotW(196, 1.0, ms.accentOn),
-          dotW(162, -1.4, ms.brand),
-        ],
-        GestureDetector(
-          onTap: widget.onTap,
-          child: Container(
-            width: 138, height: 138,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle, color: centerBg,
-              border: Border.all(color: c.withOpacity(active ? 0.9 : 0.5), width: 3),
-              boxShadow: [BoxShadow(color: c.withOpacity(active ? 0.5 : 0.22), blurRadius: active ? 50 : 30, spreadRadius: -6)],
-            ),
-            child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-              busy
-                  ? SizedBox(width: 36, height: 36, child: CircularProgressIndicator(strokeWidth: 3,
-                      color: active ? iconTextColor : c))
-                  : Icon(Icons.power_settings_new_rounded, size: 40, color: iconTextColor),
-              const SizedBox(height: 6),
-              Text(
-                active ? tr('点击断开', 'Tap to stop')
-                       : widget.disconnecting ? tr('断开中', 'Stopping')
-                       : widget.connecting ? tr('连接中', 'Connecting') : tr('点击连接', 'Tap to connect'),
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: iconTextColor)),
-            ]),
-          ),
-        ),
-      ])),
-    );
-  }
-}
-
-// ── 三栏数据 ────────────────────────────────────────────────────────────────
+// ── 三栏数据（.st3：延迟 / 下载 / 上传，分隔竖线）──────────────────────────
 class _StatsRow extends StatelessWidget {
-  final bool connected;
   final int? pingMs;
   final String upStr, downStr;
-  const _StatsRow({required this.connected, this.pingMs, required this.upStr, required this.downStr});
+  const _StatsRow({this.pingMs, required this.upStr, required this.downStr});
   @override
   Widget build(BuildContext context) {
     final ms = context.ms;
     Widget item(String label, String value, String unit) => Expanded(child: Column(children: [
       Text(label, style: TextStyle(fontSize: 11, color: ms.textSecondary)),
-      const SizedBox(height: 6),
+      const SizedBox(height: 5),
       RichText(text: TextSpan(children: [
-        TextSpan(text: value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800,
-          color: connected ? ms.textPrimary : ms.textPrimary)),
-        TextSpan(text: ' $unit', style: TextStyle(fontSize: 11, color: ms.textMuted)),
+        TextSpan(text: value, style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700,
+          letterSpacing: -0.5, color: ms.textPrimary, fontFamily: 'monospace')),
+        TextSpan(text: ' $unit', style: TextStyle(fontSize: 10.5,
+          fontWeight: FontWeight.w600, color: ms.textSecondary)),
       ])),
     ]));
     final div = Container(width: 1, height: 30, color: ms.divider);
@@ -540,15 +699,15 @@ class _StatsRow extends StatelessWidget {
     }
     final up = sp(upStr), down = sp(downStr);
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 16),
-      decoration: BoxDecoration(color: ms.card, borderRadius: BorderRadius.circular(16),
+      padding: const EdgeInsets.symmetric(vertical: 14),
+      decoration: BoxDecoration(color: ms.card, borderRadius: BorderRadius.circular(22),
         border: Border.all(color: ms.cardBorder)),
       child: Row(children: [
         item(tr('延迟', 'Ping'), pingMs != null ? '$pingMs' : '--', 'ms'),
         div,
-        item(tr('上传', 'Upload'), up[0], up[1]),
-        div,
         item(tr('下载', 'Download'), down[0], down[1]),
+        div,
+        item(tr('上传', 'Upload'), up[0], up[1]),
       ]),
     );
   }
@@ -593,221 +752,29 @@ class _RoutingModeToggle extends StatelessWidget {
   }
 }
 
-// ── 免费时长卡片（正常态：进度条 + 看广告；用完态：红标题 + 两个按钮）───────
-class _FreeTimeCard extends StatefulWidget {
-  final bool usedUp;
-  const _FreeTimeCard({required this.usedUp});
-  @override State<_FreeTimeCard> createState() => _FreeTimeCardState();
-}
-
-class _FreeTimeCardState extends State<_FreeTimeCard> {
-  bool _adBusy = false;
-  bool _justRewarded = false;
-  Timer? _rewardTimer;
-
-  @override
-  void initState() { super.initState(); AdService.instance.warmUp(); }
-  @override void dispose() { _rewardTimer?.cancel(); super.dispose(); }
-
-  String _fmt(int s) {
-    final m = s ~/ 60, sec = s % 60;
-    return '${m.toString().padLeft(2, '0')}:${sec.toString().padLeft(2, '0')}';
-  }
-
-  Future<void> _watchAd() async {
-    if (_adBusy) return;
-    final vpn = context.read<VpnProvider>();
-    final shared = context.read<SharedNodeProvider>();
-    final messenger = ScaffoldMessenger.of(context);
-    final connected = vpn.isConnected || shared.isConnected;
-    if (!AdService.instance.rewardedReady) {
-      // 不自动连 VPN：未连接且广告没就绪 → 提示用户【自己先连免费节点】，连上后广告会在
-      // 后台自动下载好，再回来看广告加时长。（国内直连 AdMob 被墙，必须经隧道才能下载。）
-      if (!connected) {
-        messenger.showSnackBar(SnackBar(
-          content: Text(tr('看广告需先下载广告。请先连接免费节点，连上后广告会自动在后台准备好，再回来看广告加时长。',
-                           'To watch an ad, connect a free node first — ads download in the background once connected.')),
-          duration: const Duration(seconds: 6)));
-        return;
-      }
-      // 已连接但池子还没满 → 正在后台下载,请稍候。
-      messenger.showSnackBar(SnackBar(
-        content: Text(tr('广告正在后台下载，请稍候…', 'Loading ad, please wait…')),
-        duration: const Duration(seconds: 15)));
-    }
-    setState(() => _adBusy = true);
-    await AdService.instance.showRewardedForReward(
-      onEarned: () async {
-        messenger.hideCurrentSnackBar();
-        await vpn.addAdBonusMinutes(kAdRewardMinutes);
-        if (!mounted) return;
-        setState(() { _adBusy = false; _justRewarded = true; });
-        _rewardTimer?.cancel();
-        _rewardTimer = Timer(const Duration(seconds: 4), () { if (mounted) setState(() => _justRewarded = false); });
-      },
-      onUnavailable: () {
-        if (!mounted) return;
-        setState(() => _adBusy = false);
-        messenger.hideCurrentSnackBar();
-        messenger.showSnackBar(SnackBar(
-          content: Text(tr('广告暂时没准备好。请确认已连接节点（连上后会自动后台下载），稍后重试，或升级会员免广告。',
-                           'Ad not ready. Make sure you\'re connected (ads download in the background), then retry — or go Premium.')),
-          backgroundColor: context.ms.danger, duration: const Duration(seconds: 4)));
-      },
-    );
-  }
-
-  Future<void> _useFreeNode() async {
-    final shared = context.read<SharedNodeProvider>();
-    final ms = context.ms;
-    await shared.connectBest();
-    if (!mounted) return;
-    if (shared.error != null && !shared.isConnected) {
-      rootMessengerKey.currentState?.showSnackBar(SnackBar(
-        content: Text(shared.error!), backgroundColor: ms.danger, duration: const Duration(seconds: 4)));
-    }
-  }
-
+// ── 免费时长用完后的「直接使用免费服务器」按钮 ────────────────────────────
+class _UseFreeNodeBtn extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    final ms  = context.ms;
-    final vpn = context.watch<VpnProvider>();
-    final usedUp = widget.usedUp;
-    final accent = usedUp ? ms.danger : ms.accentOn;
-    final ratio = vpn.trialTotalSec > 0 ? (vpn.trialRemainingSec / vpn.trialTotalSec).clamp(0.0, 1.0) : 0.0;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(color: ms.card, borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: ms.cardBorder)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Icon(usedUp ? Icons.timer_off_rounded : Icons.timer_outlined, size: 17, color: accent),
-          const SizedBox(width: 8),
-          Text(usedUp ? tr('免费时长已用完', 'Free time used up') : tr('今日免费时长', "Today's free time"),
-            style: TextStyle(color: accent, fontSize: 14, fontWeight: FontWeight.w700)),
-          const Spacer(),
-          if (!usedUp)
-            Text(tr('剩余 ${_fmt(vpn.trialRemainingSec)}', '${_fmt(vpn.trialRemainingSec)} left'),
-              style: TextStyle(color: ms.textSecondary, fontSize: 13, fontFamily: 'monospace')),
-        ]),
-        if (usedUp) ...[
-          // 说明文字省略（与下方两个按钮语义重复）。
-        ] else ...[
-          const SizedBox(height: 9),
-          ClipRRect(borderRadius: BorderRadius.circular(4),
-            child: LinearProgressIndicator(value: ratio, minHeight: 5,
-              backgroundColor: ms.accentOn.withOpacity(0.15),
-              valueColor: AlwaysStoppedAnimation<Color>(ms.accentOn))),
-        ],
-        const SizedBox(height: 10),
-        // 广告按钮（正常=虚线；用完=实心）；桌面无广告则用升级替代。
-        if (_adsSupported)
-          _justRewarded
-            ? _dashedInfo(context, Icons.play_circle_fill_rounded,
-                tr('+$kAdRewardMinutes 分钟优质时长已到账', '+$kAdRewardMinutes min Premium time added'))
-            : (usedUp
-                ? _solidBtn(context, _adBusy ? tr('广告播放中…', 'Ad playing…')
-                    : tr('看广告增加$kAdRewardMinutes分钟优质节点时长', 'Watch ad · +$kAdRewardMinutes min'),
-                    onTap: _adBusy ? null : _watchAd)
-                : _dashedBtn(context, Icons.play_arrow_rounded,
-                    tr('看广告增加$kAdRewardMinutes分钟优质节点时长', 'Watch ad · +$kAdRewardMinutes min Premium time'),
-                    onTap: _adBusy ? null : _watchAd))
-        else if (usedUp)
-          _solidBtn(context, tr('升级会员 · 无限时长', 'Upgrade · Unlimited'), onTap: () => openPortal('/pricing')),
-        // 直接使用免费服务器（仅用完态）
-        if (usedUp) ...[
-          const SizedBox(height: 10),
-          _outlineBtn(context, Icons.wifi_rounded, tr('直接使用免费服务器', 'Use a free server'), onTap: _useFreeNode),
-        ],
-      ]),
-    );
-  }
-
-  Widget _dashedBtn(BuildContext c, IconData icon, String label, {VoidCallback? onTap}) {
-    final ms = c.ms;
-    return GestureDetector(onTap: onTap, child: DottedBorderBox(color: ms.brand.withOpacity(0.5),
-      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        Icon(icon, size: 18, color: ms.brand), const SizedBox(width: 8),
-        Flexible(child: Text(label, textAlign: TextAlign.center,
-          style: TextStyle(color: ms.brand, fontSize: 13.5, fontWeight: FontWeight.w600))),
-      ])));
-  }
-
-  Widget _dashedInfo(BuildContext c, IconData icon, String label) {
-    final ms = c.ms;
-    return DottedBorderBox(color: ms.accentOn.withOpacity(0.5),
-      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        Icon(icon, size: 18, color: ms.accentOn), const SizedBox(width: 8),
-        Flexible(child: Text(label, textAlign: TextAlign.center,
-          style: TextStyle(color: ms.accentOn, fontSize: 13.5, fontWeight: FontWeight.w700))),
-      ]));
-  }
-
-  Widget _solidBtn(BuildContext c, String label, {VoidCallback? onTap}) {
-    final ms = c.ms;
-    final isDark = c.read<ThemeController>().isDark;
-    return SizedBox(width: double.infinity, child: ElevatedButton.icon(
-      onPressed: onTap,
-      icon: Icon(Icons.play_arrow_rounded, size: 20, color: isDark ? Colors.black : Colors.white),
-      label: Text(label, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700,
-        color: isDark ? Colors.black : Colors.white)),
-      style: ElevatedButton.styleFrom(backgroundColor: ms.brand,
-        padding: const EdgeInsets.symmetric(vertical: 11),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)), elevation: 0),
-    ));
-  }
-
-  Widget _outlineBtn(BuildContext c, IconData icon, String label, {VoidCallback? onTap}) {
-    final ms = c.ms;
+    final ms = context.ms;
     return SizedBox(width: double.infinity, child: OutlinedButton.icon(
-      onPressed: onTap,
-      icon: Icon(icon, size: 18, color: ms.textPrimary),
-      label: Text(label, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: ms.textPrimary)),
+      onPressed: () async {
+        final shared = context.read<SharedNodeProvider>();
+        await shared.connectBest();
+        if (shared.error != null && !shared.isConnected) {
+          rootMessengerKey.currentState?.showSnackBar(SnackBar(
+            content: Text(shared.error!), backgroundColor: ms.danger,
+            duration: const Duration(seconds: 4)));
+        }
+      },
+      icon: Icon(Icons.wifi_rounded, size: 18, color: ms.textPrimary),
+      label: Text(tr('直接使用免费服务器', 'Use a free server'),
+        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: ms.textPrimary)),
       style: OutlinedButton.styleFrom(side: BorderSide(color: ms.cardBorder),
         padding: const EdgeInsets.symmetric(vertical: 10),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
     ));
   }
-}
-
-// 虚线边框盒子（看广告按钮用）。
-class DottedBorderBox extends StatelessWidget {
-  final Widget child;
-  final Color color;
-  const DottedBorderBox({super.key, required this.child, required this.color});
-  @override
-  Widget build(BuildContext context) {
-    return CustomPaint(
-      painter: _DashedRectPainter(color: color, radius: 12),
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
-        child: child,
-      ),
-    );
-  }
-}
-
-class _DashedRectPainter extends CustomPainter {
-  final Color color; final double radius;
-  _DashedRectPainter({required this.color, required this.radius});
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = color..strokeWidth = 1.3..style = PaintingStyle.stroke;
-    final rrect = RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(radius));
-    final path = Path()..addRRect(rrect);
-    const dash = 5.0, gap = 4.0;
-    for (final metric in path.computeMetrics()) {
-      double d = 0;
-      while (d < metric.length) {
-        canvas.drawPath(metric.extractPath(d, d + dash), paint);
-        d += dash + gap;
-      }
-    }
-  }
-  @override
-  bool shouldRepaint(covariant _DashedRectPainter old) => old.color != color;
 }
 
 // ── 运营 banners（主题感知，简化）─────────────────────────────────────────
@@ -833,7 +800,7 @@ class _AnnouncementBanner extends StatelessWidget {
     final title = (data['title'] ?? '') as String;
     final body  = (data['body']  ?? '') as String;
     final level = (data['level'] ?? 'info') as String;
-    final color = level == 'warning' ? Colors.amber : level == 'critical' ? ms.danger : ms.brand;
+    final color = level == 'warning' ? ms.warn : level == 'critical' ? ms.danger : ms.brand;
     final url   = data['url'] as String?;
     return _BannerBox(color: color, icon: Icons.campaign_rounded,
       text: [title, body].where((s) => s.isNotEmpty).join('  '),
@@ -849,7 +816,7 @@ class _ExpiryBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final ms = context.ms;
     final isUrgent = days <= 2;
-    final color = isUrgent ? ms.danger : Colors.amber;
+    final color = isUrgent ? ms.danger : ms.warn;
     final text = days == 0
         ? tr('您的订阅今天到期，请尽快续费', 'Your subscription expires today — please renew')
         : tr('您的订阅将在 $days 天后到期', 'Your subscription expires in $days days');
@@ -865,13 +832,13 @@ class _BannerBox extends StatelessWidget {
   Widget build(BuildContext context) {
     final w = Container(
       width: double.infinity,
-      margin: const EdgeInsets.only(top: 12, bottom: 4),
+      margin: const EdgeInsets.only(top: 10, bottom: 4),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(color: color.withOpacity(0.12), borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withOpacity(0.35))),
+      decoration: BoxDecoration(color: color.withOpacity(0.10), borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: color.withOpacity(0.25))),
       child: Row(children: [
         Icon(icon, color: color, size: 16), const SizedBox(width: 8),
-        Expanded(child: Text(text, style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w500))),
+        Expanded(child: Text(text, style: TextStyle(color: msNow.textSecondary, fontSize: 11.5, height: 1.4))),
         if (trailing != null) Text(trailing!, style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.bold)),
       ]),
     );
@@ -880,12 +847,13 @@ class _BannerBox extends StatelessWidget {
 }
 
 class _QuotaSuspendedBanner extends StatelessWidget {
+  const _QuotaSuspendedBanner();
   @override
   Widget build(BuildContext context) {
     final ms = context.ms;
     return Container(
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(color: ms.gold.withOpacity(0.12), borderRadius: BorderRadius.circular(14),
+      decoration: BoxDecoration(color: ms.gold.withOpacity(0.12), borderRadius: BorderRadius.circular(18),
         border: Border.all(color: ms.gold.withOpacity(0.35))),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
