@@ -1,5 +1,6 @@
 import 'invite_screen.dart';
 import 'app_proxy_screen.dart';
+import 'settings_screen.dart';
 import '../services/iap_service.dart';
 import '../services/app_proxy_store.dart';
 import '../utils/dns_region.dart';
@@ -150,7 +151,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 _InfoRow(icon: Icons.shield_outlined,    label: tr('加速协议', 'Acceleration protocol'),     value: 'MirrorTunnel V1.0'),
                 _InfoRow(icon: Icons.lock_outline,       label: tr('加密', 'Encryption'),   value: 'ChaCha20'),
                 _InfoRow(icon: Icons.blur_on_rounded,    label: tr('流量混淆', 'Obfuscation'), value: tr('已开启', 'On')),
-                _InfoRow(icon: Icons.block_rounded,      label: tr('断网保护', 'Kill switch'), value: 'ON'),
                 const _AppearanceRow(),
                 const _LanguageRow(),
               ]),
@@ -159,6 +159,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
               // ── 功能列表 ────────────────────────────────────
               _InfoCard(children: [
+                _ActionRow(
+                  icon:  Icons.tune_rounded,
+                  label: tr('加速与网络设置', 'Acceleration & network'),
+                  onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const SettingsScreen())),
+                ),
                 _ActionRow(
                   icon:  Icons.card_giftcard_rounded,
                   label: tr('邀请好友', 'Invite friends'),
