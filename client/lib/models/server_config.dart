@@ -217,6 +217,35 @@ String continentLabel(String code, bool isZh) {
   }
 }
 
+// ISO alpha-2 → 国家/地区展示名（中/英）。覆盖本服务网络可能出现的国家；
+// 未收录时回退到 ISO 码本身。用于节点列表按国家分组的表头。
+const Map<String, List<String>> _countryNames = {
+  'CN': ['中国', 'China'], 'HK': ['中国香港', 'Hong Kong'], 'TW': ['中国台湾', 'Taiwan'],
+  'MO': ['中国澳门', 'Macau'], 'JP': ['日本', 'Japan'], 'KR': ['韩国', 'South Korea'],
+  'SG': ['新加坡', 'Singapore'], 'MY': ['马来西亚', 'Malaysia'], 'TH': ['泰国', 'Thailand'],
+  'VN': ['越南', 'Vietnam'], 'ID': ['印度尼西亚', 'Indonesia'], 'PH': ['菲律宾', 'Philippines'],
+  'IN': ['印度', 'India'], 'AE': ['阿联酋', 'UAE'], 'TR': ['土耳其', 'Türkiye'],
+  'IL': ['以色列', 'Israel'], 'KZ': ['哈萨克斯坦', 'Kazakhstan'],
+  'DE': ['德国', 'Germany'], 'FR': ['法国', 'France'], 'GB': ['英国', 'United Kingdom'],
+  'NL': ['荷兰', 'Netherlands'], 'IT': ['意大利', 'Italy'], 'ES': ['西班牙', 'Spain'],
+  'SE': ['瑞典', 'Sweden'], 'CH': ['瑞士', 'Switzerland'], 'PL': ['波兰', 'Poland'],
+  'FI': ['芬兰', 'Finland'], 'NO': ['挪威', 'Norway'], 'IE': ['爱尔兰', 'Ireland'],
+  'AT': ['奥地利', 'Austria'], 'BE': ['比利时', 'Belgium'], 'DK': ['丹麦', 'Denmark'],
+  'RU': ['俄罗斯', 'Russia'], 'UA': ['乌克兰', 'Ukraine'], 'RO': ['罗马尼亚', 'Romania'],
+  'CZ': ['捷克', 'Czechia'], 'PT': ['葡萄牙', 'Portugal'], 'GR': ['希腊', 'Greece'],
+  'HU': ['匈牙利', 'Hungary'],
+  'US': ['美国', 'United States'], 'CA': ['加拿大', 'Canada'], 'MX': ['墨西哥', 'Mexico'],
+  'BR': ['巴西', 'Brazil'], 'AR': ['阿根廷', 'Argentina'], 'CL': ['智利', 'Chile'],
+  'CO': ['哥伦比亚', 'Colombia'], 'PE': ['秘鲁', 'Peru'],
+  'AU': ['澳大利亚', 'Australia'], 'NZ': ['新西兰', 'New Zealand'],
+  'ZA': ['南非', 'South Africa'], 'EG': ['埃及', 'Egypt'], 'NG': ['尼日利亚', 'Nigeria'],
+};
+String countryLabel(String iso, bool isZh) {
+  final n = _countryNames[iso];
+  if (n == null) return iso.isEmpty ? (isZh ? '其他' : 'Other') : iso;
+  return isZh ? n[0] : n[1];
+}
+
 // display_name 在 DB 里通常是中文（如「德国 法兰克福 01」）。非中文设备改用
 // 英文的 location（如 Frankfurt）；location 为空时回退 display_name。
 extension ServerConfigName on ServerConfig {

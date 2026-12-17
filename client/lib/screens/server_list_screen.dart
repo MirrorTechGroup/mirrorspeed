@@ -24,6 +24,7 @@ class _ServerListScreenState extends State<ServerListScreen> {
   Timer? _refreshTimer;
   late String _tier;   // premium=优质(WireGuard) / shared=共享(sing-box)
   bool _overseas = false;   // 用户是否确知在境外 → 忙闲分档按 ×0.8 显示（需求A）
+  String _region = 'all';   // 地区筛选：'all' 或大洲代码(AS/EU/NA/…)
 
   @override
   void initState() {
@@ -64,32 +65,136 @@ class _ServerListScreenState extends State<ServerListScreen> {
     super.dispose();
   }
 
-  // 分组：先按大洲排序，再按国家聚拢（同国相邻），同国内按校正延迟升序。
-  // 返回扁平的「行」列表：大洲表头 + 节点。
-  List<_Row> _buildRows(List<ServerConfig> servers) {
+  // 优质节点按国家分组：{isoCountry: [servers]}，并记录每国所属大洲（用于地区筛选）。
+  // 国家内按校正延迟升序；返回保持「大洲序 → 国家序」的有序 key 列表。
+  List<String> _premiumCountryOrder(List<ServerConfig> servers, Map<String, List<ServerConfig>> out) {
     final sorted = [...servers]..sort((a, b) {
       final ca = kContinentOrder[a.continent] ?? 99;
       final cb = kContinentOrder[b.continent] ?? 99;
       if (ca != cb) return ca.compareTo(cb);
-      final co = a.isoCountry.compareTo(b.isoCountry);   // 同洲内同国聚拢
+      final co = a.isoCountry.compareTo(b.isoCountry);
       if (co != 0) return co;
-      final la = a.displayLatencyMs ?? 9999;
-      final lb = b.displayLatencyMs ?? 9999;
-      return la.compareTo(lb);
+      return (a.displayLatencyMs ?? 9999).compareTo(b.displayLatencyMs ?? 9999);
     });
-    final rows = <_Row>[];
-    String? curCont;
+    final keys = <String>[];
     for (final s in sorted) {
-      if (s.continent != curCont) {
-        curCont = s.continent;
-        rows.add(_Row.header(curCont));
-      }
-      rows.add(_Row.server(s));
+      final k = s.isoCountry;
+      if (!out.containsKey(k)) { out[k] = []; keys.add(k); }
+      out[k]!.add(s);
     }
-    return rows;
+    return keys;
   }
 
-  // ── 共享节点列表（与优质列表同款样式；按国家分组）──────────────────
+  // 当前优质节点里出现过的大洲（有序），用于地区筛选条。
+  List<String> _premiumContinents(List<ServerConfig> servers) {
+    final set = <String>{};
+    for (final s in servers) { set.add(s.continent); }
+    final list = set.toList()
+      ..sort((a, b) => (kContinentOrder[a] ?? 99).compareTo(kContinentOrder[b] ?? 99));
+    return list;
+  }
+
+  // ── 优质节点列表 ───────────────────────────────────────────────────
+  Widget _buildPremiumBody(BuildContext context) {
+    final auth    = context.watch<AuthProvider>();
+    final vpn     = context.watch<VpnProvider>();
+    final servers = auth.displayServers;
+    if (servers.isEmpty) {
+      return Center(child: Text(tr('暂无可用节点','No nodes available'),
+          style: TextStyle(color: msNow.textMuted)));
+    }
+
+    bool blockedByQuota() {
+      if (vpn.quotaExceeded && !vpn.isConnected) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('免费时长已用完，看广告或升级后再连接',
+              'Free time used up — watch an ad or upgrade to connect')),
+          backgroundColor: kDanger, duration: const Duration(seconds: 2)));
+        return true;
+      }
+      return false;
+    }
+
+    final grouped = <String, List<ServerConfig>>{};
+    final keys = _premiumCountryOrder(servers, grouped);
+    final continents = _premiumContinents(servers);
+
+    final children = <Widget>[
+      _SmartCard(
+        isActive: vpn.autoSelect && vpn.activeServer != null,
+        subtitle: tr('自动选最快、最空闲的节点', 'Auto · fastest, least-busy node'),
+        onTap: () async {
+          if (!auth.isLoggedIn) { context.go('/login'); return; }
+          if (blockedByQuota()) return;
+          context.go('/home');
+          await vpn.connectAuto(servers);
+        },
+      ),
+      if (continents.length > 1)
+        _RegionChips(
+          regions: continents,
+          labelOf: (c) => continentLabel(c, Brand.isZh),
+          selected: _region,
+          onSel: (r) => setState(() => _region = r),
+        ),
+    ];
+
+    for (final k in keys) {
+      final list = grouped[k]!;
+      if (_region != 'all' && list.first.continent != _region) continue;
+      children.add(_GroupHeader(
+        flag: list.first.flagEmoji,
+        title: countryLabel(k, Brand.isZh),
+        count: list.length,
+      ));
+      children.add(_NodeCard(children: [
+        for (final server in list)
+          _NodeRow(
+            flag: server.flagEmoji,
+            name: server.displayLabel(Brand.isZh),
+            sub: _loadLabel5(server.loadTier5(_overseas)),
+            subColor: _loadColor5(server.loadTier5(_overseas)),
+            trailing: _latencyWidget(server),
+            selected: !vpn.autoSelect && vpn.activeServer?.id == server.id,
+            onTap: () async {
+              vpn.markTap();
+              if (!auth.isLoggedIn || server.isDisplayOnly) { context.go('/login'); return; }
+              if (blockedByQuota()) return;
+              context.go('/home');
+              await vpn.setAutoSelect(false);
+              if (vpn.isConnected && vpn.source == ConnSource.premium) {
+                await vpn.switchServer(server);
+              } else {
+                await vpn.connect(server);
+              }
+            },
+          ),
+      ]));
+    }
+    children.add(const SizedBox(height: 8));
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 110),
+      children: children,
+    );
+  }
+
+  // 优质节点延迟/状态 → 右侧控件（数字优先；测量中转圈；离线红字）。
+  Widget _latencyWidget(ServerConfig server) {
+    final dispLat = server.displayLatencyMs;
+    if (!server.latencyMeasured) {
+      return SizedBox(width: 14, height: 14,
+          child: CircularProgressIndicator(strokeWidth: 2, color: msNow.textSecondary.withOpacity(0.3)));
+    }
+    if (dispLat != null) return _LatencyText(dispLat);
+    if (server.status == 'offline') {
+      return Text(tr('离线', 'Offline'),
+          style: const TextStyle(color: kDanger, fontSize: 13, fontWeight: FontWeight.w700));
+    }
+    return _LatencyText(server.status == 'degraded' ? 180 : 120);   // 估值，仅着色
+  }
+
+  // ── 共享(免费)节点列表 ──────────────────────────────────────────────
   Widget _buildSharedBody(BuildContext context) {
     final p = context.watch<SharedNodeProvider>();
     if (p.nodes.isEmpty) {
@@ -109,87 +214,77 @@ class _ServerListScreenState extends State<ServerListScreen> {
         if (b == '') return -1;
         return freeCountryLabel(a, zh).compareTo(freeCountryLabel(b, zh));
       });
-    final rows = <dynamic>['__auto__'];   // 首项：智能选择
-    for (final k in keys) { rows.add(k); rows.addAll(groups[k]!); }
 
-    return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 110),
-      itemCount: rows.length,
-      itemBuilder: (_, i) {
-        final row = rows[i];
-        if (row == '__auto__') {
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: _SharedTile(
-              name: p.autoTrying
-                  ? tr('智能选择中…${p.tryingName ?? ''}', 'Auto-selecting… ${p.tryingName ?? ''}')
-                  : tr('智能选择 · 自动挑选可用免费节点', 'Auto · pick a working free node'),
-              latency: null, dead: false, connected: false, active: false,
-              leadingIcon: Icons.bolt_rounded,
-              onTap: p.autoTrying ? null : () {
-                context.go('/home');
-                context.read<SharedNodeProvider>().connectBest();
-              },
-            ),
-          );
-        }
-        if (row is String) {
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(4, 14, 4, 8),
-            child: Row(children: [
-              Text(freeCountryFlag(row).isEmpty ? '🌐' : freeCountryFlag(row), style: const TextStyle(fontSize: 16)),
-              const SizedBox(width: 7),
-              Text(freeCountryLabel(row, zh),
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: msNow.textSecondary)),
-              const SizedBox(width: 6),
-              Text('${(groups[row]!).length}',
-                style: TextStyle(fontSize: 11, color: msNow.textSecondary.withOpacity(0.35))),
-            ]),
-          );
-        }
-        final n = row as FreeNode;
-        final ms = p.latencyOf(n);
-        final dead = ms != null && ms < 0;
-        final active = identical(n, p.active);
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: _SharedTile(
-            name: freeLineName(n.name, n.server),
-            latency: ms, dead: dead,
-            connected: active && p.isConnected, active: active,
-            // 「爆满」(dead=实测超时)只是不被「智能选择」自动选中，仍允许手动点连——
-            // 实测 ping 失败不等于协议连不上(端口/ICMP 被挡也会超时)，给用户手动尝试的权利。
-            onTap: () {
-              // 手动点选：只连该节点、不自动跳转（跳转是「智能选择」的行为）。
-              final shared = context.read<SharedNodeProvider>();
-              context.go('/home');
-              shared.connectVerified(n).then((ok) {
-                if (!ok) {
-                  rootMessengerKey.currentState?.showSnackBar(SnackBar(
-                    content: Text(shared.error ??
-                        tr('连接失败，请换一个节点', 'Connection failed, try another node')),
-                    backgroundColor: kDanger,
-                    duration: const Duration(seconds: 4),
-                  ));
-                }
-              });
-            },
-          ),
-        );
+    final children = <Widget>[
+      _SmartCard(
+        isActive: false,
+        subtitle: p.autoTrying
+            ? tr('智能选择中…${p.tryingName ?? ''}', 'Auto-selecting… ${p.tryingName ?? ''}')
+            : tr('自动选可用的免费节点', 'Auto · pick a working free node'),
+        onTap: p.autoTrying ? null : () {
+          context.go('/home');
+          context.read<SharedNodeProvider>().connectBest();
+        },
+      ),
+    ];
+
+    for (final k in keys) {
+      final list = groups[k]!;
+      children.add(_GroupHeader(
+        flag: freeCountryFlag(k).isEmpty ? '🌐' : freeCountryFlag(k),
+        title: freeCountryLabel(k, zh),
+        count: list.length,
+      ));
+      children.add(_NodeCard(children: [
+        for (final n in list) _sharedRow(context, p, n),
+      ]));
+    }
+    children.add(_FreeUpsell());
+    children.add(const SizedBox(height: 8));
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 110),
+      children: children,
+    );
+  }
+
+  Widget _sharedRow(BuildContext context, SharedNodeProvider p, FreeNode n) {
+    final ms = p.latencyOf(n);
+    final dead = ms != null && ms < 0;
+    final active = identical(n, p.active);
+    return _NodeRow(
+      flag: freeCountryFlag(freeCountryKey(n.name)).isEmpty ? '🌐' : freeCountryFlag(freeCountryKey(n.name)),
+      name: freeLineName(n.name, n.server),
+      sub: n.server,
+      subColor: null,
+      mono: true,
+      trailing: dead
+          ? Text(tr('爆满', 'Full'), style: const TextStyle(color: kDanger, fontSize: 13, fontWeight: FontWeight.w700))
+          : (ms == null ? const SizedBox.shrink() : _LatencyText(ms)),
+      selected: active && p.isConnected,
+      onTap: () {
+        // 「爆满」(dead=实测超时)只是不被「智能选择」自动选中，仍允许手动点连。
+        final shared = context.read<SharedNodeProvider>();
+        context.go('/home');
+        shared.connectVerified(n).then((ok) {
+          if (!ok) {
+            rootMessengerKey.currentState?.showSnackBar(SnackBar(
+              content: Text(shared.error ?? tr('连接失败，请换一个节点', 'Connection failed, try another node')),
+              backgroundColor: kDanger, duration: const Duration(seconds: 4)));
+          }
+        });
       },
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final auth    = context.watch<AuthProvider>();
     final vpn     = context.watch<VpnProvider>();
-    final servers = auth.displayServers;
-    final rows    = _buildRows(servers);
+    final servers = context.watch<AuthProvider>().displayServers;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(tr('服务器','Servers'), style: const TextStyle(fontWeight: FontWeight.bold)),
+        title: Text(tr('节点','Servers'), style: const TextStyle(fontWeight: FontWeight.bold)),
         automaticallyImplyLeading: false,
         backgroundColor: msNow.bg,
         surfaceTintColor: Colors.transparent,
@@ -211,141 +306,38 @@ class _ServerListScreenState extends State<ServerListScreen> {
           const SizedBox(width: 12),
         ],
         bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(46),
+          preferredSize: const Size.fromHeight(50),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
             child: Container(
               padding: const EdgeInsets.all(4),
               decoration: BoxDecoration(
                 color: msNow.card,
-                borderRadius: BorderRadius.circular(22),
+                borderRadius: BorderRadius.circular(16),
                 border: Border.all(color: msNow.cardBorder),
               ),
               child: Row(children: [
-                _TierChip(label: tr('优质节点·固定IP','Premium·Static IP'), selected: _tier == 'premium',
-                  onTap: () => setState(() => _tier = 'premium')),
-                _TierChip(
-                  label: tr('免费节点·动态刷新','Free·Dynamic'), selected: _tier == 'shared',
-                  onTap: () {
+                _TierChip(label: tr('优质节点','Premium'), hint: tr('固定 IP','Static IP'),
+                  selected: _tier == 'premium', onTap: () => setState(() => _tier = 'premium')),
+                _TierChip(label: tr('免费节点','Free'), hint: tr('动态刷新','Dynamic'),
+                  selected: _tier == 'shared', onTap: () {
                     setState(() => _tier = 'shared');
                     final p = context.read<SharedNodeProvider>();
                     if (p.nodes.isEmpty && !p.loading) p.load().then((_) => p.testAll());
-                  },
-                ),
+                  }),
               ]),
             ),
           ),
         ),
       ),
-      body: _tier == 'shared'
-          ? _buildSharedBody(context)
-          : servers.isEmpty
-          ? Center(child: Text(tr('暂无可用节点','No nodes available'), style: TextStyle(color: msNow.textMuted)))
-          : ListView.separated(
-              // 底部留白避开悬浮底部导航栏（extendBody），否则最后几项被遮住、滚不到底。
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 110),
-              // +1：列表首项为「智能选择」
-              itemCount: rows.length + 1,
-              separatorBuilder: (_, i) {
-                // 表头前后留多一点空隙
-                if (i + 1 <= rows.length && rows[i].isHeader) return const SizedBox(height: 14);
-                return const SizedBox(height: 8);
-              },
-              itemBuilder: (ctx, i) {
-                // 免费时长已用尽且当前未连接：禁止连接任何节点，给出提示。
-                bool blockedByQuota() {
-                  if (vpn.quotaExceeded && !vpn.isConnected) {
-                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                      content: Text(tr('免费时长已用完，看广告或升级后再连接',
-                          'Free time used up — watch an ad or upgrade to connect')),
-                      backgroundColor: kDanger,
-                      duration: const Duration(seconds: 2),
-                    ));
-                    return true;
-                  }
-                  return false;
-                }
-
-                if (i == 0) {
-                  return _AutoTile(
-                    isActive: vpn.autoSelect && vpn.activeServer != null,
-                    onTap: () async {
-                      if (!auth.isLoggedIn) { context.go('/login'); return; }
-                      if (blockedByQuota()) return;
-                      context.go('/home');   // 切回主页查看连接状态
-                      await vpn.connectAuto(servers);
-                    },
-                  );
-                }
-                final row = rows[i - 1];
-                if (row.isHeader) {
-                  return _ContinentHeader(code: row.continent!);
-                }
-                final server = row.server!;
-                return _ServerTile(
-                  server:   server,
-                  overseas: _overseas,
-                  isActive: !vpn.autoSelect && vpn.activeServer?.id == server.id,
-                  onTap: () async {
-                    vpn.markTap();   // 诊断：标记点击时刻(含下面的导航/setAutoSelect 耗时)
-                    // 未登录或仅展示节点：连接前先登录（#1）
-                    if (!auth.isLoggedIn || server.isDisplayOnly) {
-                      context.go('/login');
-                      return;
-                    }
-                    if (blockedByQuota()) return;
-                    context.go('/home');   // 切回主页查看连接状态
-                    await vpn.setAutoSelect(false);   // 手动选择
-                    // 仅当当前已连的是【优质】才用 switchServer(优质节点间切换)；
-                    // 若当前连的是免费(或未连),一律走全新 connect(内部会先停掉当前隧道)。
-                    if (vpn.isConnected && vpn.source == ConnSource.premium) {
-                      await vpn.switchServer(server);
-                    } else {
-                      await vpn.connect(server);
-                    }
-                  },
-                );
-              },
-            ),
-    );
-  }
-}
-
-// ── 列表行：大洲表头 或 节点 ─────────────────────────────────────────
-class _Row {
-  final String? continent;     // 非 null → 表头
-  final ServerConfig? server;  // 非 null → 节点
-  _Row.header(this.continent) : server = null;
-  _Row.server(this.server) : continent = null;
-  bool get isHeader => continent != null;
-}
-
-class _ContinentHeader extends StatelessWidget {
-  final String code;
-  const _ContinentHeader({required this.code});
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(left: 4, bottom: 2, top: 2),
-      child: Text(
-        continentLabel(code, Brand.isZh).toUpperCase(),
-        style: TextStyle(
-          fontSize: 11, letterSpacing: 2, fontWeight: FontWeight.w700,
-          color: msNow.textSecondary.withOpacity(0.45)),
-      ),
+      body: _tier == 'shared' ? _buildSharedBody(context) : _buildPremiumBody(context),
     );
   }
 }
 
 // ── 五档负载色块通用工具（绿→红渐变）──────────────────────────────────
-// tier: 0 空闲(绿) · 1 较空(浅绿) · 2 适中(黄) · 3 较忙(橙) · 4 繁忙(红)
-// 取自 ServerConfig.loadTier5(overseas)：综合健康分经海外系数修正后分档。
 const List<Color> _kLoadColors5 = [
-  kSuccess,            // 0 空闲
-  Color(0xFF9CCC65),   // 1 较空（浅绿）
-  Colors.amber,        // 2 适中
-  Color(0xFFFF9800),   // 3 较忙（橙）
-  kDanger,             // 4 繁忙
+  kSuccess, Color(0xFF9CCC65), Colors.amber, Color(0xFFFF9800), kDanger,
 ];
 Color _loadColor5(int tier) => _kLoadColors5[tier.clamp(0, 4)];
 String _loadLabel5(int tier) {
@@ -358,215 +350,99 @@ String _loadLabel5(int tier) {
   }
 }
 
-// 信号格颜色：4 满格绿 · 3 浅绿 · 2 黄 · 1 红 · 0 灰
-Color _signalColor(int bars) {
-  switch (bars) {
-    case 4: return kSuccess;
-    case 3: return Colors.lightGreen;
-    case 2: return Colors.amber;
-    case 1: return kDanger;
-    default: return msNow.textMuted;
+// ── 延迟数字（按值着色：<80 绿 / <160 金 / 否则红）────────────────────
+Color msLatencyColor(int ms) =>
+    ms < 80 ? msNow.accentOn : ms < 160 ? msNow.gold : kDanger;
+
+class _LatencyText extends StatelessWidget {
+  final int ms;
+  const _LatencyText(this.ms);
+  @override
+  Widget build(BuildContext context) {
+    return Text('${ms}ms', style: TextStyle(
+      fontSize: 13.5, fontWeight: FontWeight.w700, color: msLatencyColor(ms),
+      fontFeatures: const [FontFeature.tabularFigures()]));
   }
 }
 
-// ── 信号格（4 格，高度递增）────────────────────────────────────────
-/// 优质/共享 分区切换胶囊。
+// ── 优质/免费 分区切换胶囊（seg2：主标题 + 小副标）──────────────────────
 class _TierChip extends StatelessWidget {
-  final String label;
+  final String label, hint;
   final bool   selected;
   final VoidCallback onTap;
-  const _TierChip({required this.label, required this.selected, required this.onTap});
+  const _TierChip({required this.label, required this.hint, required this.selected, required this.onTap});
   @override
   Widget build(BuildContext context) {
     final onBrand = Theme.of(context).brightness == Brightness.dark ? Colors.black : Colors.white;
     return Expanded(child: GestureDetector(
       onTap: onTap,
+      behavior: HitTestBehavior.opaque,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.symmetric(vertical: 7),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: selected ? msNow.brand : Colors.transparent,
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(12),
         ),
-        child: Text(label,
-            maxLines: 1, overflow: TextOverflow.ellipsis,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: selected ? onBrand : msNow.textPrimary,
+              fontSize: 13.5, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 1),
+          Text(hint, maxLines: 1, overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              color: selected ? onBrand : msNow.textSecondary,
-              fontSize: 13,
-              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            )),
+              color: selected ? onBrand.withOpacity(0.7) : msNow.textMuted, fontSize: 10.5)),
+        ]),
       ),
     ));
   }
 }
 
-class _SignalBars extends StatelessWidget {
-  final int bars;   // 0–4
-  const _SignalBars({required this.bars});
-  @override
-  Widget build(BuildContext context) {
-    final color = _signalColor(bars);
-    const heights = [6.0, 9.0, 12.0, 15.0];
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (int i = 0; i < 4; i++) ...[
-          Container(
-            width: 3.5,
-            height: heights[i],
-            decoration: BoxDecoration(
-              color: (i < bars) ? color : msNow.textSecondary.withOpacity(0.12),
-              borderRadius: BorderRadius.circular(1.5),
-            ),
-          ),
-          if (i < 3) const SizedBox(width: 2),
-        ],
-      ],
-    );
-  }
-}
-
-// ── 智能选择项 ──────────────────────────────────────────────────────
-class _AutoTile extends StatelessWidget {
-  final bool         isActive;
-  final VoidCallback onTap;
-  const _AutoTile({ required this.isActive, required this.onTap });
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: isActive ? msNow.brand.withOpacity(0.18) : msNow.card,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          child: Row(children: [
-            Icon(Icons.auto_awesome_rounded, color: msNow.brand, size: 26),
-            const SizedBox(width: 14),
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(tr('智能选择','Auto select'),
-                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
-              Text(tr('自动接入延迟最低、最空闲的节点','Picks the fastest, least busy node'),
-                style: TextStyle(color: msNow.textSecondary.withOpacity(0.45), fontSize: 12)),
-            ])),
-            if (isActive)
-              Icon(Icons.check_circle_rounded, color: msNow.brand, size: 20)
-            else
-              Icon(Icons.chevron_right_rounded, color: msNow.textSecondary.withOpacity(0.3)),
-          ]),
-        ),
-      ),
-    );
-  }
-}
-
-class _ServerTile extends StatelessWidget {
-  final ServerConfig server;
-  final bool          isActive;
-  final bool          overseas;
-  final VoidCallback  onTap;
-  const _ServerTile({ required this.server, required this.isActive, required this.overseas, required this.onTap });
-
-  @override
-  Widget build(BuildContext context) {
-    final dispLat = server.displayLatencyMs;   // 校正后展示延迟（仅用于判断是否超时）
-    final bars    = server.signalBars;
-    final tier    = server.loadTier5(overseas);
-    // 状态显示：**以客户端实测可达性为准**（后端 status 可能过时/误报 offline）。
-    //   仍在测量               → 转圈
-    //   实测到延迟(可达)        → 信号格（即便后端报 offline，能测到就是能连）
-    //   测不到 + 后端报离线      → 「离线」
-    //   测不到 + 后端非离线      → 按 degraded 显示信号格（不误显示离线）
-    final Widget statusW;
-    if (!server.latencyMeasured) {
-      statusW = SizedBox(width: 12, height: 12,
-          child: CircularProgressIndicator(strokeWidth: 2, color: msNow.textSecondary.withOpacity(0.3)));
-    } else if (dispLat != null) {
-      statusW = _SignalBars(bars: bars);
-    } else if (server.status == 'offline') {
-      statusW = Text(tr('离线', 'offline'),
-          style: const TextStyle(color: kDanger, fontSize: 13, fontWeight: FontWeight.w600));
-    } else {
-      statusW = _SignalBars(bars: server.status == 'degraded' ? 2 : 3);
-    }
-    return Material(
-      color: isActive ? msNow.brand.withOpacity(0.18) : msNow.card,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          child: Row(children: [
-            Text(server.flagEmoji, style: const TextStyle(fontSize: 28)),
-            const SizedBox(width: 14),
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(server.displayLabel(Brand.isZh),
-                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
-              const SizedBox(height: 3),
-              Row(children: [
-                // 五档负载色块（绿→红）
-                Container(width: 8, height: 8, decoration: BoxDecoration(
-                  color: _loadColor5(tier), borderRadius: BorderRadius.circular(2))),
-                const SizedBox(width: 5),
-                Text(_loadLabel5(tier),
-                  style: TextStyle(color: msNow.textSecondary.withOpacity(0.5), fontSize: 12)),
-              ]),
-            ])),
-            // 状态指示（信号格 / 离线 / 测量中），逻辑见上方 statusW。
-            statusW,
-            const SizedBox(width: 12),
-            if (isActive)
-              Icon(Icons.check_circle_rounded, color: msNow.brand, size: 20)
-            else
-              Icon(Icons.chevron_right_rounded, color: msNow.textSecondary.withOpacity(0.3)),
-          ]),
-        ),
-      ),
-    );
-  }
-}
-
-// ── 共享节点 tile（与 _ServerTile 同款样式）────────────────────────────
-class _SharedTile extends StatelessWidget {
-  final String name;
-  final int?   latency;   // ms（-1=超时，null=未测）
-  final bool   dead, connected, active;
+// ── 智能选择卡（渐变描边 + 闪光图标）──────────────────────────────────
+class _SmartCard extends StatelessWidget {
+  final bool isActive;
+  final String subtitle;
   final VoidCallback? onTap;
-  final IconData? leadingIcon;   // 自定义左侧图标（智能选择用）
-  const _SharedTile({
-    required this.name, required this.latency, required this.dead,
-    required this.connected, required this.active, required this.onTap,
-    this.leadingIcon,
-  });
+  const _SmartCard({required this.isActive, required this.subtitle, required this.onTap});
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: (active && connected) ? msNow.brand.withOpacity(0.18) : msNow.card,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
+    final onBrand = Theme.of(context).brightness == Brightness.dark ? Colors.black : Colors.white;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20),
+        gradient: LinearGradient(colors: [msNow.brand, msNow.accentOn]),
+      ),
+      padding: const EdgeInsets.all(1.5),
+      child: GestureDetector(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        behavior: HitTestBehavior.opaque,
+        child: Container(
+          padding: const EdgeInsets.all(13),
+          decoration: BoxDecoration(
+            color: isActive ? msNow.brand.withOpacity(0.14) : msNow.card,
+            borderRadius: BorderRadius.circular(19),
+          ),
           child: Row(children: [
-            Icon(leadingIcon ?? (connected ? Icons.check_circle_rounded : Icons.public_rounded),
-              color: (leadingIcon != null) ? msNow.brand
-                  : (connected ? msNow.brand : msNow.textSecondary.withOpacity(dead ? 0.25 : 0.55)), size: 24),
-            const SizedBox(width: 14),
-            Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15,
-                color: dead ? msNow.textSecondary.withOpacity(0.35) : null))),
-            _sharedLatencyBadge(latency),
+            Container(width: 40, height: 40, alignment: Alignment.center,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(13),
+                gradient: LinearGradient(colors: [msNow.brand, msNow.accentOn])),
+              child: Icon(Icons.auto_awesome_rounded, color: onBrand, size: 20)),
             const SizedBox(width: 12),
-            if (active && connected)
-              Icon(Icons.check_circle_rounded, color: msNow.brand, size: 20)
-            else
-              Icon(Icons.chevron_right_rounded, color: msNow.textSecondary.withOpacity(0.3)),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(tr('智能选择', 'Auto select'),
+                style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: msNow.textPrimary)),
+              const SizedBox(height: 2),
+              Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11.5, color: msNow.textSecondary)),
+            ])),
+            Container(width: 22, height: 22, alignment: Alignment.center,
+              decoration: BoxDecoration(shape: BoxShape.circle,
+                color: isActive ? msNow.brand : Colors.transparent,
+                border: Border.all(color: isActive ? msNow.brand : msNow.cardBorder, width: 1.5)),
+              child: isActive ? Icon(Icons.check_rounded, size: 14, color: onBrand) : null),
           ]),
         ),
       ),
@@ -574,12 +450,174 @@ class _SharedTile extends StatelessWidget {
   }
 }
 
-// 免费节点状态：参考优质节点用信号强度显示；超时(不可达)显示「爆满」。
-Widget _sharedLatencyBadge(int? ms) {
-  if (ms == null) return const SizedBox.shrink();
-  if (ms < 0) return Text(tr('爆满', 'Full'),
-      style: const TextStyle(color: kDanger, fontSize: 13, fontWeight: FontWeight.w600));
-  final bars = ms < 100 ? 4 : (ms < 200 ? 3 : (ms < 300 ? 2 : 1));
-  return _SignalBars(bars: bars);
+// ── 地区筛选条（横向滚动胶囊）────────────────────────────────────────
+class _RegionChips extends StatelessWidget {
+  final List<String> regions;
+  final String Function(String) labelOf;
+  final String selected;
+  final ValueChanged<String> onSel;
+  const _RegionChips({required this.regions, required this.labelOf, required this.selected, required this.onSel});
+  @override
+  Widget build(BuildContext context) {
+    Widget chip(String code, String label) {
+      final on = selected == code;
+      return Padding(
+        padding: const EdgeInsets.only(right: 6),
+        child: GestureDetector(
+          onTap: () => onSel(code),
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
+              color: on ? msNow.textPrimary : msNow.card,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: on ? msNow.textPrimary : msNow.cardBorder),
+            ),
+            child: Text(label, style: TextStyle(
+              fontSize: 12, fontWeight: FontWeight.w600,
+              color: on ? msNow.bg : msNow.textSecondary)),
+          ),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: SizedBox(
+        height: 34,
+        child: ListView(scrollDirection: Axis.horizontal, children: [
+          chip('all', tr('全部', 'All')),
+          for (final r in regions) chip(r, labelOf(r)),
+        ]),
+      ),
+    );
+  }
 }
 
+// ── 分组表头（国旗 + 国家/地区 + 数量）────────────────────────────────
+class _GroupHeader extends StatelessWidget {
+  final String flag, title;
+  final int count;
+  const _GroupHeader({required this.flag, required this.title, required this.count});
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(6, 16, 6, 8),
+      child: Row(children: [
+        Text(flag, style: const TextStyle(fontSize: 15)),
+        const SizedBox(width: 7),
+        Text(title, style: TextStyle(
+          fontSize: 12.5, fontWeight: FontWeight.w700, color: msNow.textSecondary)),
+        const SizedBox(width: 6),
+        Text('$count', style: TextStyle(fontSize: 11, color: msNow.textMuted)),
+      ]),
+    );
+  }
+}
+
+// ── 节点卡（圆角容器，内含若干节点行，行间细分隔线）──────────────────
+class _NodeCard extends StatelessWidget {
+  final List<Widget> children;
+  const _NodeCard({required this.children});
+  @override
+  Widget build(BuildContext context) {
+    final rows = <Widget>[];
+    for (var i = 0; i < children.length; i++) {
+      rows.add(children[i]);
+      if (i < children.length - 1) {
+        rows.add(Divider(height: 1, thickness: 1, color: msNow.divider,
+          indent: 58, endIndent: 0));
+      }
+    }
+    return Container(
+      decoration: BoxDecoration(
+        color: msNow.card, borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: msNow.cardBorder),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(children: rows),
+    );
+  }
+}
+
+// ── 节点行（国旗框 + 名称 + 副标 + 右侧延迟 + 选中态）──────────────────
+class _NodeRow extends StatelessWidget {
+  final String flag, name, sub;
+  final Color? subColor;
+  final bool mono;      // 副标是否等宽（免费节点 IP）
+  final Widget trailing;
+  final bool selected;
+  final VoidCallback? onTap;
+  const _NodeRow({
+    required this.flag, required this.name, required this.sub, this.subColor,
+    this.mono = false, required this.trailing, required this.selected, required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? msNow.brand.withOpacity(0.10) : Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          child: Row(children: [
+            Container(width: 34, height: 34, alignment: Alignment.center,
+              decoration: BoxDecoration(color: msNow.bg, borderRadius: BorderRadius.circular(11),
+                border: Border.all(color: msNow.cardBorder)),
+              child: Text(flag, style: const TextStyle(fontSize: 18))),
+            const SizedBox(width: 12),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: msNow.textPrimary)),
+              if (sub.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 10.5, color: subColor ?? msNow.textMuted,
+                    fontFeatures: mono ? const [FontFeature.tabularFigures()] : null)),
+              ],
+            ])),
+            const SizedBox(width: 8),
+            trailing,
+            if (selected) ...[
+              const SizedBox(width: 8),
+              Icon(Icons.check_circle_rounded, color: msNow.brand, size: 18),
+            ],
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+// ── 免费列表底部升级入口（黑金）────────────────────────────────────────
+class _FreeUpsell extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: GestureDetector(
+        onTap: () => context.push('/vip'),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            gradient: const LinearGradient(colors: [Color(0xFF1A1408), Color(0xFF0B0905)]),
+            border: Border.all(color: msNow.gold.withOpacity(0.3)),
+          ),
+          child: Row(children: [
+            Container(width: 38, height: 38, alignment: Alignment.center,
+              decoration: BoxDecoration(color: msNow.gold.withOpacity(0.16), borderRadius: BorderRadius.circular(12)),
+              child: Icon(Icons.workspace_premium_rounded, color: msNow.gold, size: 20)),
+            const SizedBox(width: 12),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(tr('升级尊享会员', 'Go Premium'),
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFFF6DFA4))),
+              const SizedBox(height: 2),
+              Text(tr('优质节点不限时 · 无广告 · 更快更稳', 'Unlimited premium · ad-free · faster'),
+                style: const TextStyle(fontSize: 11, color: Color(0xFFBCA77E))),
+            ])),
+            const Icon(Icons.chevron_right_rounded, color: Color(0xFFBCA77E)),
+          ]),
+        ),
+      ),
+    );
+  }
+}
