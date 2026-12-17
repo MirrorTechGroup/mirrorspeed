@@ -24,7 +24,9 @@ const DEFAULT_FORCE_PROXY_DOMAINS = [
 // 注意：若换成新的 http 主机，其域名需已在客户端 Android network_security_config
 // 的明文白名单内(apex mirrorspeed.com 已含子域)，或改用 https。
 const DEFAULT_FREE_SUB = {
-  hosts:        ['http://freenodes.mirrorspeed.com:10611'],
+  // 裸 IP 优先：域名被 ICP 备案拦截(带域名访问 403/302)，裸 IP 直连正常。
+  // 域名保留末位待备案通过后自动可用。换 IP 改本配置(或 app_config.free_sub)即可。
+  hosts:        ['http://8.133.208.44:10611', 'http://106.52.220.196:10611', 'http://freenodes.mirrorspeed.com:10611'],
   cn_prefix:    'cn',
   noncn_prefix: 'noncn',
   top_file:     'clash_top50_geo.yaml',

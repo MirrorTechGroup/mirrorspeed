@@ -22,7 +22,14 @@ class FreeNodeService {
   // 请改后端 app_config.free_sub（见 portal /api/mobile/configs），App 会随 configs
   // 响应拿到并缓存、无需发版。换成新 http 主机时其域名需在 Android 明文白名单内
   // （apex mirrorspeed.com 已含子域）或改用 https。
-  static const List<String> _defHosts = ['http://freenodes.mirrorspeed.com:10611'];
+  // 裸 IP 优先：域名 freenodes.mirrorspeed.com 在云厂商被 ICP 备案拦截
+  // （带域名 Host 访问返 403/302），裸 IP 直连正常。域名保留在末位，待备案通过
+  // 后自动可用。线上轮换 IP 改后端 app_config.free_sub.hosts 即可，无需发版。
+  static const List<String> _defHosts = [
+    'http://8.133.208.44:10611',
+    'http://106.52.220.196:10611',
+    'http://freenodes.mirrorspeed.com:10611',
+  ];
   static const String _defCnPrefix    = 'cn';
   static const String _defNonCnPrefix  = 'noncn';
   static const String _defTopFile     = 'clash_top50_geo.yaml';

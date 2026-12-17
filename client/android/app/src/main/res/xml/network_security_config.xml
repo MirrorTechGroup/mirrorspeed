@@ -1,13 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 默认禁止明文（保持安全）；仅对订阅源域名放行 http。
-     订阅走原生 http:10611（https:10612 在部分运营商网络端口被挡/证书不匹配）。 -->
+<!-- 免费节点订阅源走明文 http，且源主机会按需在**裸 IP 之间轮换**（域名常被
+     ICP 备案拦截，只能走裸 IP）。为让后端(app_config.free_sub)轮换到任意新 IP/
+     主机都无需重新发版，这里全局放行明文。App 自身 API 调用都用写死的 https URL，
+     不受影响；只有公开的免费节点订阅拉取走明文，内容非机密、连上后另有校验。 -->
 <network-security-config>
-    <domain-config cleartextTrafficPermitted="true">
-        <!-- 免费节点订阅源走明文 http:10611。放行整个 mirrorspeed.com 子域，
-             这样后端(app_config.free_sub)把订阅源换成任意 *.mirrorspeed.com 主机时
-             都无需发版即可明文可达；API 本身仍走 https，不受影响。 -->
-        <domain includeSubdomains="true">mirrorspeed.com</domain>
-        <!-- 旧订阅源(另一 apex)保留兼容。 -->
-        <domain includeSubdomains="true">msscanner.mirrorquant.com</domain>
-    </domain-config>
+    <base-config cleartextTrafficPermitted="true"/>
 </network-security-config>
