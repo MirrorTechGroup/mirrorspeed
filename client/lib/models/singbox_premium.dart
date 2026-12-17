@@ -51,13 +51,8 @@ class Hysteria2Params {
   final int     port;        // 服务端实际监听端口
   final String? ports;       // 可空；跳跃范围，如 "30000-49999"
   final String? obfsPassword;
-  // Hysteria2 原生带宽（= Brutal 式拥塞控制：按固定速率发包、无视丢包，专治 GFW 丢包限速）。
-  // 服务端下发才启用，默认不设（走 BBR 自适应）。按 tier 下发（免费小、付费大）。见 [[project_gfw_sni_block_reality]]。
-  final int? upMbps;
-  final int? downMbps;
 
-  const Hysteria2Params({required this.server, required this.port, this.ports, this.obfsPassword,
-    this.upMbps, this.downMbps});
+  const Hysteria2Params({required this.server, required this.port, this.ports, this.obfsPassword});
 
   static Hysteria2Params? fromJson(Map<String, dynamic>? j) {
     if (j == null) return null;
@@ -69,13 +64,15 @@ class Hysteria2Params {
       port: port,
       ports: (j['ports'] as String?)?.trim().isEmpty ?? true ? null : (j['ports'] as String).trim(),
       obfsPassword: j['obfs_password'] as String?,
-      upMbps:   (j['up_mbps']   as num?)?.toInt(),
-      downMbps: (j['down_mbps'] as num?)?.toInt(),
     );
   }
 
-  /// [allowBrutal] = 本地「加速优化·Brutal」开关；关则不下发带宽(退回自适应 CC)。
-  Map<String, dynamic> outbound(String password, {bool allowBrutal = true}) => {
+  /// ⚠️ hy2/QUIC 永远不下发 up_mbps/down_mbps。一旦下发带宽，sing-box 就切成「固定速率
+  /// Brutal」——在 GFW 大比例丢包的路径上不退避、一直猛发，goodput 直接塌成 0（现象=连上
+  /// 但流量不通）。hysteria2 自带丢包自适应 CC，让它自己跑。Brutal 只放在 reality(TCP,
+  /// kernel tcp-brutal) 上，见 MuxParams.toOutbound。旧缓存配置里可能残留 up_mbps/down_mbps，
+  /// 这里一律忽略，不读也不发。见 [[project_mux_brutal_rollout]] / [[project_gfw_sni_block_reality]]。
+  Map<String, dynamic> outbound(String password) => {
     'type': 'hysteria2',
     'server': server,
     'server_port': port,
@@ -84,9 +81,6 @@ class Hysteria2Params {
     'password': password,
     if (obfsPassword != null && obfsPassword!.isNotEmpty)
       'obfs': {'type': 'salamander', 'password': obfsPassword},
-    // 带宽二者需同时 >0 才有意义（hysteria2 只在两侧都给时启用固定速率 CC）；本地开关可关。
-    if (allowBrutal && upMbps != null && upMbps! > 0) 'up_mbps': upMbps,
-    if (allowBrutal && downMbps != null && downMbps! > 0) 'down_mbps': downMbps,
     'tls': {'enabled': true, 'server_name': server, 'insecure': true},
   };
 }

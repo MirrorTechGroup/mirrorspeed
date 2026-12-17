@@ -738,7 +738,7 @@ class VpnProvider extends ChangeNotifier {
   /// 按用户选择的连接模式挑一层协议；该层未下发则按 快速→强力→超级 顺序降级，
   /// 保证"后端只开通了部分协议"时仍能连上。
   Map<String, dynamic>? _pickSingboxOutbound(SingboxPremium sb) {
-    final hy2     = sb.hysteria2?.outbound(sb.hy2Password, allowBrutal: _accelBrutal);
+    final hy2     = sb.hysteria2?.outbound(sb.hy2Password);  // hy2 永不加 Brutal，见 Hysteria2Params.outbound
     final reality = sb.reality?.outbound(sb.uuid, allowMux: _accelMux, allowBrutal: _accelBrutal);
     final ws      = sb.ws?.outbound(sb.uuid);
     // 降级进行中：强制用指定的协议层（不再按 _connMode 回退，避免又挑回 hy2）。
