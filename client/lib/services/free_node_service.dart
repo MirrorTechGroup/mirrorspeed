@@ -25,7 +25,7 @@ class FreeNodeService {
   static const List<String> _defHosts = ['http://freenodes.mirrorspeed.com:10611'];
   static const String _defCnPrefix    = 'cn';
   static const String _defNonCnPrefix  = 'noncn';
-  static const String _defTopFile     = 'clash_top50.yaml';
+  static const String _defTopFile     = 'clash_top50_geo.yaml';
   static const String _defAllFile     = 'subscribe.txt';
 
   // 服务端下发的订阅源配置缓存键（随 /api/mobile/configs 响应更新；非机密）。

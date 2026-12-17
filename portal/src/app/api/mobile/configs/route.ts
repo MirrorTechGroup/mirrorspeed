@@ -27,7 +27,7 @@ const DEFAULT_FREE_SUB = {
   hosts:        ['http://freenodes.mirrorspeed.com:10611'],
   cn_prefix:    'cn',
   noncn_prefix: 'noncn',
-  top_file:     'clash_top50.yaml',
+  top_file:     'clash_top50_geo.yaml',
   all_file:     'subscribe.txt',
 }
 
