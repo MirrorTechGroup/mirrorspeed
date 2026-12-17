@@ -630,8 +630,7 @@ class _CurrentNodeCard extends StatelessWidget {
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        decoration: BoxDecoration(color: ms.card, borderRadius: BorderRadius.circular(22),
-          border: Border.all(color: ms.cardBorder)),
+        decoration: ms.cardDeco(r: 22),
         child: Row(children: [
           Container(width: 40, height: 40, alignment: Alignment.center,
             decoration: BoxDecoration(color: ms.card2, borderRadius: BorderRadius.circular(13),
@@ -700,8 +699,7 @@ class _StatsRow extends StatelessWidget {
     final up = sp(upStr), down = sp(downStr);
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 14),
-      decoration: BoxDecoration(color: ms.card, borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: ms.cardBorder)),
+      decoration: ms.cardDeco(r: 22),
       child: Row(children: [
         item(tr('延迟', 'Ping'), pingMs != null ? '$pingMs' : '--', 'ms'),
         div,
@@ -732,6 +730,8 @@ class _RoutingModeToggle extends StatelessWidget {
           decoration: BoxDecoration(
             color: selected ? ms.brand.withOpacity(0.15) : Colors.transparent,
             borderRadius: BorderRadius.circular(12),
+            boxShadow: selected ? [BoxShadow(color: ms.brand.withOpacity(0.25),
+              blurRadius: 16, offset: const Offset(0, 4), spreadRadius: -4)] : null,
           ),
           child: Text(label, style: TextStyle(
             fontSize: 13.5, fontWeight: FontWeight.w600,
@@ -741,9 +741,7 @@ class _RoutingModeToggle extends StatelessWidget {
     );
     return Container(
       padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: ms.card, borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: ms.cardBorder)),
+      decoration: ms.cardDeco(r: 16),
       child: Row(children: [
         seg(tr('智能模式', 'Smart'), mode == RoutingMode.smart, () => onChanged(RoutingMode.smart)),
         seg(tr('全局模式', 'Global'), mode == RoutingMode.global, () => onChanged(RoutingMode.global)),

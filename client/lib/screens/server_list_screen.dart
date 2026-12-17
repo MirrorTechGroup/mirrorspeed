@@ -407,6 +407,8 @@ class _TierChip extends StatelessWidget {
         decoration: BoxDecoration(
           gradient: selected ? ms.brandGrad : null,
           borderRadius: BorderRadius.circular(12),
+          boxShadow: selected ? [BoxShadow(color: ms.brand.withOpacity(0.4),
+            blurRadius: 18, offset: const Offset(0, 5), spreadRadius: -5)] : null,
         ),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
@@ -559,10 +561,7 @@ class _NodeCard extends StatelessWidget {
       }
     }
     return Container(
-      decoration: BoxDecoration(
-        color: msNow.card, borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: msNow.cardBorder),
-      ),
+      decoration: msNow.cardDeco(r: 20),
       clipBehavior: Clip.antiAlias,
       child: Column(children: rows),
     );

@@ -62,6 +62,31 @@ class MsColors extends ThemeExtension<MsColors> {
   LinearGradient get brandGrad =>
       LinearGradient(colors: grad, begin: Alignment.topLeft, end: Alignment.bottomRight);
 
+  bool get _isLight => bg.computeLuminance() > 0.5;
+
+  /// 柔和染色阴影（skill 规范：阴影色带环境色、永不纯灰，模糊大、扩散负值）。
+  List<BoxShadow> get softShadow => _isLight
+      ? const [BoxShadow(color: Color(0x140A2A25), blurRadius: 28,
+          offset: Offset(0, 12), spreadRadius: -10)]
+      : const [BoxShadow(color: Color(0x73000000), blurRadius: 28,
+          offset: Offset(0, 12), spreadRadius: -10)];
+
+  /// 主操作（连接钮/CTA）的品牌色光晕。
+  List<BoxShadow> brandGlow([double a = 0.45]) => [BoxShadow(
+      color: brand.withOpacity(a), blurRadius: 36,
+      offset: const Offset(0, 12), spreadRadius: -8)];
+
+  /// 会员金 CTA 的金色光晕。
+  List<BoxShadow> goldGlow([double a = 0.4]) => [BoxShadow(
+      color: gold.withOpacity(a), blurRadius: 30,
+      offset: const Offset(0, 12), spreadRadius: -8)];
+
+  /// 统一卡片装饰：card 底 + 细描边 + 柔和阴影。
+  BoxDecoration cardDeco({double r = 18, Color? border}) => BoxDecoration(
+      color: card, borderRadius: BorderRadius.circular(r),
+      border: Border.all(color: border ?? cardBorder),
+      boxShadow: softShadow);
+
   static const dark = MsColors(
     bg:            Color(0xFF05080A),
     bgGradTop:     Color(0xFF0B1114),

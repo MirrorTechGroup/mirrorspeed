@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:ui' show FontFeature;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:provider/provider.dart';
@@ -9,7 +10,6 @@ import 'package:url_launcher/url_launcher.dart';
 import '../brand.dart';
 import '../theme.dart';
 import '../services/iap_service.dart';
-import '../services/free_node_service.dart';
 import '../utils/portal_link.dart';
 
 class VipScreen extends StatefulWidget {
@@ -61,7 +61,9 @@ class _VipScreenState extends State<VipScreen> {
   /// 链接豁免。此入口按产品决策保留，风险已知（见本次需求）。
   bool _showWebBuy = false;
 
-  late _Tab _tab = _appStore ? _Tab.iap : _Tab.web;
+  // iOS/macOS 以内购为主 tab；Android/Windows 等默认官网购买（人民币直付）。
+  late _Tab _tab = (!kIsWeb && (Platform.isIOS || Platform.isMacOS) && _appStore)
+      ? _Tab.iap : _Tab.web;
   String _pick = 'yearly';
   String _payMethod = 'alipay';   // 官网购买的选中支付方式
 
@@ -82,23 +84,11 @@ class _VipScreenState extends State<VipScreen> {
     _resolveWebBuyVisibility();
   }
 
-  /// 判定是否展示官网购买入口。中文界面直接展示（无需等网络）；英文界面再看出口 IP
-  /// 是否在国内。非 Apple 平台一律展示（行为与以前一致）。
-  Future<void> _resolveWebBuyVisibility() async {
-    // 非商店平台(如 Windows)无内购 → 一律显示官网购买 + 私人定制。
-    if (!_appStore) {
-      if (mounted) setState(() => _showWebBuy = true);
-      return;
-    }
-    // 商店平台(iOS/macOS/Android):仅「中文界面」或「出口 IP 在中国境内」时显示官网购买+私人定制；
-    // 国际用户只走商店内购(Apple 3.1.1 / Google Play 政策)。显示时默认选中「官网购买」。
-    if (Brand.isZh) {
-      if (mounted) setState(() { _showWebBuy = true; _tab = _Tab.web; });
-      return;
-    }
-    // 出口判定失败(null)时不展示 —— 宁可少展示，也不要在境外用户面前露出外部支付入口。
-    final inCn = await FreeNodeService.instance.egressInChina();
-    if (mounted && inCn == true) setState(() { _showWebBuy = true; _tab = _Tab.web; });
+  /// 官网购买 + 私人定制一律展示：产品面向国内、APK/官网直分发，支付宝/微信/
+  /// 银行卡人民币直付是主路径。若日后上商店且需收紧（Apple 3.1.1 / Play 政策），
+  /// 按 git 历史恢复「中文界面或国内出口才显示」的门控。
+  void _resolveWebBuyVisibility() {
+    if (mounted) setState(() => _showWebBuy = true);
   }
 
   @override
@@ -284,8 +274,7 @@ class _VipScreenState extends State<VipScreen> {
         if (i > 0) const SizedBox(width: 8),
         Expanded(child: Container(
           padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
-          decoration: BoxDecoration(color: msNow.card, borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: msNow.cardBorder)),
+          decoration: msNow.cardDeco(r: 18),
           child: Column(children: [
             Container(width: 34, height: 34, alignment: Alignment.center,
               decoration: BoxDecoration(color: msNow.gold.withOpacity(0.14), borderRadius: BorderRadius.circular(12)),
@@ -320,8 +309,7 @@ class _VipScreenState extends State<VipScreen> {
     }
     return Container(
       padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(color: msNow.card, borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: msNow.textSecondary.withOpacity(0.06))),
+      decoration: msNow.cardDeco(r: 14),
       child: Row(children: [
         seg(_Tab.iap,    tr('应用内购', 'In-App')),
         if (_showWebBuy) seg(_Tab.web,    tr('官网购买', 'Website')),
@@ -394,12 +382,19 @@ class _VipScreenState extends State<VipScreen> {
             borderRadius: BorderRadius.circular(17),
             boxShadow: [BoxShadow(color: const Color(0xFFD6A65A).withOpacity(0.5),
               blurRadius: 30, offset: const Offset(0, 14), spreadRadius: -12)]),
-          child: _busy
+          child: Stack(alignment: Alignment.center, children: [
+            Positioned(left: 2, right: 2, top: 2, child: Container(
+              height: 20, decoration: BoxDecoration(
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(15)),
+                gradient: LinearGradient(begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Colors.white.withOpacity(0.38), Colors.white.withOpacity(0)])))),
+            _busy
               ? const SizedBox(width: 20, height: 20,
                   child: CircularProgressIndicator(strokeWidth: 2, color: _goldInk))
               : Text(tr('立即订阅', 'Subscribe'),
                   style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800, color: _goldInk)),
-        )),
+          ]))),
       const SizedBox(height: 4),
       Center(child: TextButton(onPressed: _busy ? null : _restore,
         child: Text(tr('恢复购买', 'Restore Purchases'), style: TextStyle(fontSize: 13, color: msNow.brand)))),
@@ -499,7 +494,10 @@ class _VipScreenState extends State<VipScreen> {
           decoration: BoxDecoration(
             color: ms.card, borderRadius: BorderRadius.circular(16),
             border: Border.all(color: on ? ms.brand : ms.cardBorder,
-              width: on ? 1.5 : 1)),
+              width: on ? 1.5 : 1),
+            boxShadow: on ? [BoxShadow(color: ms.brand.withOpacity(0.28),
+              blurRadius: 20, offset: const Offset(0, 8), spreadRadius: -6)]
+              : ms.softShadow),
           child: Column(children: [
             Container(width: 28, height: 28, alignment: Alignment.center,
               decoration: BoxDecoration(
@@ -536,11 +534,20 @@ class _VipScreenState extends State<VipScreen> {
           borderRadius: BorderRadius.circular(17),
           boxShadow: [BoxShadow(color: const Color(0xFFD6A65A).withOpacity(0.5),
             blurRadius: 30, offset: const Offset(0, 14), spreadRadius: -12)]),
-        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Icon(icon, size: 18, color: kGoldInk),
-          const SizedBox(width: 8),
-          Text(label, style: const TextStyle(fontSize: 15.5,
-            fontWeight: FontWeight.w800, color: kGoldInk)),
+        child: Stack(alignment: Alignment.center, children: [
+          // 顶部内高光（白色内阴影，按钮立体感）。
+          Positioned(left: 2, right: 2, top: 2, child: Container(
+            height: 20, decoration: BoxDecoration(
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(15)),
+              gradient: LinearGradient(begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Colors.white.withOpacity(0.38), Colors.white.withOpacity(0)])))),
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(icon, size: 18, color: kGoldInk),
+            const SizedBox(width: 8),
+            Text(label, style: const TextStyle(fontSize: 15.5,
+              fontWeight: FontWeight.w800, color: kGoldInk)),
+          ]),
         ]),
       ),
     );
@@ -600,7 +607,12 @@ class _VipScreenState extends State<VipScreen> {
               : null,
           color: selected ? null : ms.card,
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: selected ? ms.gold : ms.cardBorder, width: selected ? 1.5 : 1)),
+          border: Border.all(color: selected ? ms.gold : ms.cardBorder,
+            width: selected ? 1.5 : 1),
+          boxShadow: selected
+              ? [BoxShadow(color: ms.gold.withOpacity(0.30), blurRadius: 24,
+                  offset: const Offset(0, 10), spreadRadius: -6)]
+              : ms.softShadow),
         child: Row(children: [
           Container(width: 22, height: 22, alignment: Alignment.center,
             decoration: BoxDecoration(shape: BoxShape.circle,
@@ -636,8 +648,7 @@ class _VipScreenState extends State<VipScreen> {
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(color: msNow.card, borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: msNow.textSecondary.withOpacity(0.06))),
+        decoration: msNow.cardDeco(r: 16),
         child: Row(children: [
           Container(width: 40, height: 40, alignment: Alignment.center,
             decoration: BoxDecoration(color: msNow.brand.withOpacity(0.15), borderRadius: BorderRadius.circular(12)),

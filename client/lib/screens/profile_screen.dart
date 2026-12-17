@@ -295,9 +295,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 child: Container(
                   width: double.infinity,
                   padding: const EdgeInsets.symmetric(vertical: 14),
-                  decoration: BoxDecoration(
-                    color: msNow.card, borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: msNow.cardBorder)),
+                  decoration: msNow.cardDeco(r: 18),
                   child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                     const Icon(Icons.logout_rounded, size: 18, color: kDanger),
                     const SizedBox(width: 6),
@@ -515,11 +513,7 @@ class _InfoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-    decoration: BoxDecoration(
-      color:         msNow.card,
-      borderRadius:  BorderRadius.circular(20),
-      border:        Border.all(color: msNow.cardBorder),
-    ),
+    decoration: msNow.cardDeco(r: 20),
     clipBehavior: Clip.antiAlias,
     child: Column(children: children),
   );
