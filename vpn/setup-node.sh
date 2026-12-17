@@ -465,7 +465,16 @@ ${SSH_RULES}
         type filter hook output priority filter; policy accept;
     }
 }
+
+# hy2 端口跳变 redirect（表 ms_singbox，见 step 6）。直接 include 进主 conf：
+# 这样将来任何 reload（lockdown 翻转 / 手动 nft -f）即便带 flush ruleset，也会
+# 连同本表一起重建——根治「flush 冲掉 ms_singbox 后无人补回 → hy2 快速模式全线
+# 不通」的历史事故（ms-singbox-nft.service 只在开机/手动 restart 时补，挡不住中途 reload）。
+include "/etc/sing-box/nftables.nft"
 NFT
+# include 的目标文件在 step 6 才写；首次校验/加载时先放占位空文件，避免 nft 报「文件不存在」。
+mkdir -p /etc/sing-box
+[ -f /etc/sing-box/nftables.nft ] || printf '#!/usr/sbin/nft -f\n' > /etc/sing-box/nftables.nft
 nft -c -f /etc/nftables.conf && info "nftables 语法校验通过"
 nft -f /etc/nftables.conf
 systemctl enable --now nftables >/dev/null 2>&1 || true
