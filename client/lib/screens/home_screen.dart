@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:math' as math;
+import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
@@ -140,18 +141,24 @@ class HomeScreen extends StatelessWidget {
                   // 当前节点卡片
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 20),
-                    child: _CurrentNodeCard(
-                      label: showShared
-                          ? '${tr('当前节点', 'Current')} · ${tr('免费节点', 'Free')} · ${tr('动态刷新', 'Dynamic')}'
-                          : '${tr('当前节点', 'Current')} · ${tr('优质节点', 'Premium')} · ${vpn.routingMode == RoutingMode.smart ? tr('智能模式', 'Smart') : tr('全局模式', 'Global')}',
-                      title: showShared
-                          ? ((shared.active ?? shared.selected) != null
-                              ? _sharedNodeTitle((shared.active ?? shared.selected)!)
-                              : tr('未选择', 'Not selected'))
-                          : (server != null ? '${server.flagEmoji} ${server.displayLabel(Brand.isZh)}' : tr('未选择', 'Not selected')),
-                      latency: showShared ? null : (server?.displayLatencyMs != null ? '${server!.displayLatencyMs}ms' : null),
-                      onTap: () => context.go('/servers'),
-                    ),
+                    child: Builder(builder: (_) {
+                      final sNode = shared.active ?? shared.selected;
+                      final flag = showShared
+                          ? (sNode != null ? freeCountryFlag(freeCountryKey(sNode.name)) : '')
+                          : (server?.flagEmoji ?? '');
+                      final name = showShared
+                          ? (sNode != null ? _sharedNodeName(sNode) : tr('未选择', 'Not selected'))
+                          : (server != null ? server.displayLabel(Brand.isZh) : tr('未选择', 'Not selected'));
+                      return _CurrentNodeCard(
+                        flag: flag,
+                        label: tr('当前节点', 'Current node'),
+                        title: name,
+                        tier: showShared ? tr('免费', 'Free') : tr('优质', 'Premium'),
+                        tierGold: !showShared,
+                        latencyMs: showShared ? _sharedPing(shared) : server?.displayLatencyMs,
+                        onTap: () => context.go('/servers'),
+                      );
+                    }),
                   ),
 
                   const SizedBox(height: 4),
@@ -332,16 +339,28 @@ class _PillButton extends StatelessWidget {
   }
 }
 
-// ── 当前节点卡片 ────────────────────────────────────────────────────────────
+// ── 当前节点卡片（国旗框 + 当前节点标签 + 名称 + 等级标 + 延迟 + 箭头）─────────
+Color msLatencyColor(BuildContext c, int? ms) {
+  final t = c.ms;
+  if (ms == null) return t.textMuted;
+  return ms < 80 ? t.accentOn : ms < 160 ? t.gold : t.danger;
+}
+
 class _CurrentNodeCard extends StatelessWidget {
+  final String flag;
   final String label;
   final String title;
-  final String? latency;
+  final String tier;
+  final bool tierGold;   // true=优质(金) / false=免费(薄荷)
+  final int? latencyMs;
   final VoidCallback onTap;
-  const _CurrentNodeCard({required this.label, required this.title, this.latency, required this.onTap});
+  const _CurrentNodeCard({
+    required this.flag, required this.label, required this.title,
+    required this.tier, required this.tierGold, this.latencyMs, required this.onTap});
   @override
   Widget build(BuildContext context) {
     final ms = context.ms;
+    final tierColor = tierGold ? ms.gold : ms.brand;
     return GestureDetector(
       onTap: onTap,
       child: Container(
@@ -349,9 +368,12 @@ class _CurrentNodeCard extends StatelessWidget {
         decoration: BoxDecoration(color: ms.card, borderRadius: BorderRadius.circular(16),
           border: Border.all(color: ms.cardBorder)),
         child: Row(children: [
-          Container(width: 44, height: 44, alignment: Alignment.center,
-            decoration: BoxDecoration(color: ms.brand.withOpacity(0.12), borderRadius: BorderRadius.circular(12)),
-            child: Icon(Icons.public_rounded, color: ms.brand, size: 22)),
+          Container(width: 42, height: 42, alignment: Alignment.center,
+            decoration: BoxDecoration(color: ms.bg, borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: ms.cardBorder)),
+            child: flag.isNotEmpty
+                ? Text(flag, style: const TextStyle(fontSize: 22))
+                : Icon(Icons.public_rounded, color: ms.brand, size: 20)),
           const SizedBox(width: 12),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
@@ -360,11 +382,20 @@ class _CurrentNodeCard extends StatelessWidget {
             Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: ms.textPrimary)),
           ])),
-          if (latency != null) ...[
-            Text(latency!, style: TextStyle(fontSize: 13, color: ms.accentOn, fontWeight: FontWeight.w600)),
-            const SizedBox(width: 6),
+          Container(
+            margin: const EdgeInsets.only(right: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            decoration: BoxDecoration(color: tierColor.withOpacity(0.15),
+              borderRadius: BorderRadius.circular(6)),
+            child: Text(tier, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: tierColor)),
+          ),
+          if (latencyMs != null) ...[
+            Text('${latencyMs}ms', style: TextStyle(fontSize: 13,
+              color: msLatencyColor(context, latencyMs), fontWeight: FontWeight.w700,
+              fontFeatures: const [FontFeature.tabularFigures()])),
+            const SizedBox(width: 4),
           ],
-          Icon(Icons.chevron_right_rounded, color: ms.textMuted),
+          Icon(Icons.chevron_right_rounded, color: ms.textMuted, size: 20),
         ]),
       ),
     );
@@ -423,6 +454,22 @@ class _HeroConnectState extends State<_HeroConnect> with SingleTickerProviderSta
         ),
       );
     }
+    // 轨道光点（仅连接态、仅移动端动画）：沿圆环绕行的发光小点。
+    Widget dotW(double size, double mul, Color color) {
+      final dot = SizedBox(
+        width: size, height: size,
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: Container(width: 8, height: 8, decoration: BoxDecoration(
+            shape: BoxShape.circle, color: color,
+            boxShadow: [BoxShadow(color: color, blurRadius: 12, spreadRadius: 1)])),
+        ),
+      );
+      return AnimatedBuilder(
+        animation: _ring,
+        builder: (_, __) => Transform.rotate(angle: _ring.value * 2 * math.pi * mul, child: dot),
+      );
+    }
     // 中心圆：已连接=实心绿；否则=卡片色。
     final centerBg = active ? c : ms.card;
     final iconTextColor = active
@@ -435,6 +482,10 @@ class _HeroConnectState extends State<_HeroConnect> with SingleTickerProviderSta
           boxShadow: [BoxShadow(color: c.withOpacity(active ? 0.28 : 0.12), blurRadius: 60, spreadRadius: 6)])),
         ringW(196, 0.30, 1.0),
         ringW(162, 0.45, -1.4),
+        if (active && animate) ...[
+          dotW(196, 1.0, ms.accentOn),
+          dotW(162, -1.4, ms.brand),
+        ],
         GestureDetector(
           onTap: widget.onTap,
           child: Container(
@@ -503,50 +554,41 @@ class _StatsRow extends StatelessWidget {
   }
 }
 
-// ── 智能 / 全局 模式切换（两张并排卡片）───────────────────────────────────
+// ── 智能 / 全局 模式切换（seg4：单容器两段胶囊，选中薄荷染色）────────────────
 class _RoutingModeToggle extends StatelessWidget {
   final RoutingMode mode;
   final ValueChanged<RoutingMode> onChanged;
   const _RoutingModeToggle({required this.mode, required this.onChanged});
   @override
   Widget build(BuildContext context) {
-    return Row(children: [
-      Expanded(child: _ToggleItem(
-        label: tr('智能模式', 'Smart'), subtitle: tr('按黑/白名单规则代理', 'Rule-based proxy'),
-        selected: mode == RoutingMode.smart, onTap: () => onChanged(RoutingMode.smart))),
-      const SizedBox(width: 12),
-      Expanded(child: _ToggleItem(
-        label: tr('全局模式', 'Global'), subtitle: tr('所有流量代理', 'All traffic proxied'),
-        selected: mode == RoutingMode.global, onTap: () => onChanged(RoutingMode.global))),
-    ]);
-  }
-}
-
-class _ToggleItem extends StatelessWidget {
-  final String label, subtitle;
-  final bool selected;
-  final VoidCallback onTap;
-  const _ToggleItem({required this.label, required this.subtitle, required this.selected, required this.onTap});
-  @override
-  Widget build(BuildContext context) {
     final ms = context.ms;
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 16),
-        decoration: BoxDecoration(
-          color: selected ? ms.brand.withOpacity(0.14) : ms.card,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: selected ? ms.brand : ms.cardBorder, width: selected ? 1.4 : 1),
+    Widget seg(String label, bool selected, VoidCallback onTap) => Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected ? ms.brand.withOpacity(0.15) : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Text(label, style: TextStyle(
+            fontSize: 13.5, fontWeight: FontWeight.w600,
+            color: selected ? ms.brand : ms.textMuted)),
         ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(label, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700,
-            color: selected ? ms.brand : ms.textPrimary)),
-          const SizedBox(height: 1),
-          Text(subtitle, style: TextStyle(fontSize: 11, color: ms.textSecondary)),
-        ]),
       ),
+    );
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: ms.card, borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: ms.cardBorder)),
+      child: Row(children: [
+        seg(tr('智能模式', 'Smart'), mode == RoutingMode.smart, () => onChanged(RoutingMode.smart)),
+        seg(tr('全局模式', 'Global'), mode == RoutingMode.global, () => onChanged(RoutingMode.global)),
+      ]),
     );
   }
 }
@@ -874,12 +916,10 @@ int? _sharedPing(SharedNodeProvider s) {
   return (l != null && l >= 0) ? l : null;
 }
 
-// 主页当前共享节点标题：「旗帜 本地化国家 · IP」。
-String _sharedNodeTitle(FreeNode n) {
+// 共享节点名称（不含旗帜，国旗单独放卡片左侧框）：「本地化国家 · IP」。
+String _sharedNodeName(FreeNode n) {
   final key = freeCountryKey(n.name);
-  final flag = freeCountryFlag(key);
   final country = freeCountryLabel(key, Brand.isZh);
   final ip = freeLineName(n.name, n.server);
-  final head = flag.isEmpty ? country : '$flag $country';
-  return key.isEmpty ? ip : '$head · $ip';
+  return key.isEmpty ? ip : '$country · $ip';
 }

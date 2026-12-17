@@ -159,31 +159,48 @@ ThemeData buildLightTheme() => _base(Brightness.light, MsColors.light);
 // 兼容旧调用（app.dart 会改用 dark/light 双主题）。
 ThemeData buildTheme() => buildDarkTheme();
 
-/// 主题模式控制器：手动明/暗切换 + 持久化（不跟随系统）。
+/// 主题模式控制器：浅色 / 深色 / 跟随系统 三档 + 持久化。默认跟随系统。
 class ThemeController extends ChangeNotifier {
-  static const _kKey = 'theme_mode';   // 'light' | 'dark'
-  ThemeMode _mode = ThemeMode.light;   // 默认浅色
+  static const _kKey = 'theme_mode';   // 'system' | 'light' | 'dark'
+  ThemeMode _mode = ThemeMode.system;  // 默认跟随系统
   ThemeMode get mode => _mode;
-  bool get isDark => _mode == ThemeMode.dark;
+
+  /// 当前**有效**是否深色：system 档解析为系统当前明暗。
+  bool get isDark => _mode == ThemeMode.dark ||
+      (_mode == ThemeMode.system &&
+       WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark);
+
+  static String _enc(ThemeMode m) =>
+      m == ThemeMode.dark ? 'dark' : m == ThemeMode.light ? 'light' : 'system';
 
   Future<void> load() async {
     try {
       final v = (await SharedPreferences.getInstance()).getString(_kKey);
-      if (v == 'dark') _mode = ThemeMode.dark;
-      else _mode = ThemeMode.light;   // 无记录/light → 浅色
+      _mode = v == 'dark' ? ThemeMode.dark
+            : v == 'light' ? ThemeMode.light
+            : ThemeMode.system;   // 无记录/'system' → 跟随系统
     } catch (_) {}
+    _syncOverlay();
     notifyListeners();
   }
 
-  Future<void> toggle() async {
-    _mode = _mode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
+  /// 显式设定某一档（「我的 → 外观」浅色/深色/系统）。
+  Future<void> setMode(ThemeMode m) async {
+    if (m == _mode) return;
+    _mode = m;
+    _syncOverlay();
     notifyListeners();
-    // 状态栏图标随主题反色。
-    SystemChrome.setSystemUIOverlayStyle(
-      _mode == ThemeMode.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark);
     try {
-      await (await SharedPreferences.getInstance())
-          .setString(_kKey, _mode == ThemeMode.dark ? 'dark' : 'light');
+      await (await SharedPreferences.getInstance()).setString(_kKey, _enc(m));
     } catch (_) {}
+  }
+
+  /// 快捷反色（首页右上角按钮）：按当前有效明暗切到相反的显式档。
+  Future<void> toggle() => setMode(isDark ? ThemeMode.light : ThemeMode.dark);
+
+  // 状态栏图标随有效主题反色。
+  void _syncOverlay() {
+    SystemChrome.setSystemUIOverlayStyle(
+      isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark);
   }
 }
