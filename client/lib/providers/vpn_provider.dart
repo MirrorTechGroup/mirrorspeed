@@ -14,6 +14,7 @@ import '../vpn/singbox_config.dart';
 import '../utils/rule_set_assets.dart';
 import '../utils/dns_region.dart';
 import '../utils/accel_store.dart';
+import '../utils/net_options_store.dart';
 import '../models/server_config.dart';
 import '../models/free_node.dart';
 import '../models/singbox_premium.dart';
@@ -492,11 +493,20 @@ class VpnProvider extends ChangeNotifier {
   // 「加速优化」本地开关的本次连接快照（默认开）。在此刷新，供同步的 _pickSingboxOutbound 读取。
   bool _accelMux = true;
   bool _accelBrutal = true;
+  // 「网络」高级开关的本次连接快照（全部默认关 opt-in）。在此刷新，供 SingboxConfig.build 读取。
+  bool _netFakeip = false;
+  bool _netSecureDns = false;
+  bool _netDnsLeak = false;
+  bool _netKillSwitch = false;
 
   Future<void> _connectViaSingbox(ServerConfig server, SingboxPremium sb) async {
     final myEpoch = ++_connectEpoch;   // 本次尝试的世代号，供连通性验证/降级循环识别是否被取代
-    _accelMux    = await AccelStore.mux();
-    _accelBrutal = await AccelStore.brutal();
+    _accelMux      = await AccelStore.mux();
+    _accelBrutal   = await AccelStore.brutal();
+    _netFakeip     = await NetOptionsStore.fakeip();
+    _netSecureDns  = await NetOptionsStore.secureDns();
+    _netDnsLeak    = await NetOptionsStore.dnsLeak();
+    _netKillSwitch = await NetOptionsStore.killSwitch();
     final outbound = _pickSingboxOutbound(sb);
     if (outbound == null) {
       _error = '该节点暂不支持当前连接模式';
@@ -560,6 +570,9 @@ class VpnProvider extends ChangeNotifier {
       cnCidrs: cnCidrs, cnRuleSetPath: cnRsPath, overseas: overseas,
       ipv6: await _tunIpv6(),   // 让 tun 接管 ::/0，堵 IPv6 泄漏(否则 ip.sb 等双栈站走真实 v6 绕过隧道)
       forceProxyDomains: forceProxyDomains,
+      // 「网络」高级开关(全部默认关 opt-in)——改 DNS 走向 / tun 行为，改动需重连生效。
+      fakeip: _netFakeip, secureDns: _netSecureDns,
+      dnsLeakProtect: _netDnsLeak, killSwitch: _netKillSwitch,
     );
     debugPrint('[VPN] 优质节点走 sing-box，协议=${outbound['type']}'
         '，inc=${inc?.length ?? 0} exc=${exc?.length ?? 0}'
@@ -1072,10 +1085,20 @@ class VpnProvider extends ChangeNotifier {
 
   // ── 本地用量计量实现（#8）────────────────────────────────────
   // 用量在本地累计（隧道适配器 rx+tx 增量），上限由服务器下发；按 UTC 日重置。
+  // 7 日流量统计：过去若干天的每日用量(UTC yyyy-mm-dd → 字节)，不含今天(今天 = _dailyUsed)。
+  // 跨日时把刚结束那天的用量封存进来，只保留最近 8 天，供设置页「流量统计」展示。
+  Map<String, int> _usageHist = {};
+
   Future<void> _loadUsage() async {
     final prefs = await SharedPreferences.getInstance();
     _usageDay  = prefs.getString('usage_day') ?? _utcDay();
     _dailyUsed = prefs.getInt('usage_bytes') ?? 0;
+    try {
+      final raw = prefs.getString('usage_hist');
+      if (raw != null && raw.isNotEmpty) {
+        _usageHist = (jsonDecode(raw) as Map).map((k, v) => MapEntry(k as String, (v as num).toInt()));
+      }
+    } catch (_) { _usageHist = {}; }
     _rollDayIfNeeded();
   }
 
@@ -1085,13 +1108,41 @@ class VpnProvider extends ChangeNotifier {
     await prefs.setInt('usage_bytes', _dailyUsed);
   }
 
+  Future<void> _persistHist() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('usage_hist', jsonEncode(_usageHist));
+    } catch (_) {/* ignore */}
+  }
+
   void _rollDayIfNeeded() {
     final today = _utcDay();
     if (_usageDay != today) {
+      // 封存刚结束那天的用量(>0 才记)，再把历史裁剪到最近 8 天。
+      if (_dailyUsed > 0) _usageHist[_usageDay] = _dailyUsed;
+      if (_usageHist.length > 8) {
+        final keys = _usageHist.keys.toList()..sort();        // 字典序 = 时间序(yyyy-mm-dd)
+        for (final k in keys.take(_usageHist.length - 8)) { _usageHist.remove(k); }
+      }
+      _persistHist();
       _usageDay  = today;
       _dailyUsed = 0;
       _persistUsage();
     }
+  }
+
+  /// 最近 7 天每日流量(字节)，升序(最早→今天)；今天取实时 _dailyUsed。供「流量统计」页用。
+  List<MapEntry<String, int>> usageHistory7d() {
+    final out = <MapEntry<String, int>>[];
+    final now = DateTime.now().toUtc();
+    for (int i = 6; i >= 0; i--) {
+      final d = now.subtract(Duration(days: i));
+      final key = '${d.year.toString().padLeft(4, '0')}-'
+          '${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+      final bytes = (i == 0) ? _dailyUsed : (_usageHist[key] ?? 0);
+      out.add(MapEntry(key, bytes));
+    }
+    return out;
   }
 
   /// 流量上限（仅展示用，不做强制；试用强制由时间额度负责）。

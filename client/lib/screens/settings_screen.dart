@@ -10,6 +10,8 @@ import 'app_proxy_screen.dart';
 import '../services/app_proxy_store.dart';
 import '../utils/dns_region.dart';
 import '../utils/accel_store.dart';
+import '../utils/net_options_store.dart';
+import 'usage_stats_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -27,7 +29,12 @@ class SettingsScreen extends StatelessWidget {
             _row('IPv6', tr('已保护', 'Protected'), locked: true),
           ]),
           _group(tr('安全', 'Security'), [
-            _row(tr('断网保护', 'Kill switch'), 'ON', locked: true, hint: tr('断线时阻断流量，防止泄露', 'Blocks traffic if VPN drops')),
+            AccelSwitchRow(
+              label: tr('增强断网保护', 'Kill switch'),
+              hint:  tr('严格路由：装防火墙规则，隧道在而代理断时也阻断逃逸流量（需重连生效）',
+                        'Strict routing: block any traffic escaping the tunnel (reconnect to apply)'),
+              load:  NetOptionsStore.killSwitch, save: NetOptionsStore.setKillSwitch, initial: false,
+            ),
             _row(tr('加密', 'Encryption'), 'ChaCha20', locked: true),
             _row(tr('流量混淆', 'Obfuscation'), tr('已开启', 'Enabled'), locked: true),
           ]),
@@ -44,6 +51,27 @@ class SettingsScreen extends StatelessWidget {
               last:  true,
             ),
           ]),
+          _group(tr('网络', 'Network'), [
+            AccelSwitchRow(
+              label: tr('fakeip 加速', 'Fake-IP'),
+              hint:  tr('DNS 返回假 IP、按域名直接分流，省真实 DNS 往返、更快（本地缓存 1024 条，需重连生效）',
+                        'Return fake IPs & route by domain; faster (1024-entry cache, reconnect to apply)'),
+              load:  NetOptionsStore.fakeip, save: NetOptionsStore.setFakeip, initial: false,
+            ),
+            AccelSwitchRow(
+              label: tr('安全 DNS', 'Secure DNS'),
+              hint:  tr('远端解析改用 DoH 加密（而非明文），防窥探（需重连生效）',
+                        'Encrypt resolver queries with DoH (reconnect to apply)'),
+              load:  NetOptionsStore.secureDns, save: NetOptionsStore.setSecureDns, initial: false,
+            ),
+            AccelSwitchRow(
+              label: tr('防 DNS 泄漏', 'DNS leak protection'),
+              hint:  tr('所有域名解析都经隧道，不走本地明文 DNS（国内站点可能略慢，需重连生效）',
+                        'Resolve all domains through the tunnel (reconnect to apply)'),
+              load:  NetOptionsStore.dnsLeak, save: NetOptionsStore.setDnsLeak, initial: false,
+              last:  true,
+            ),
+          ]),
           if (AppProxyStore.supported)
             _group(tr('智能模式', 'Smart mode'), [
               _link(context, tr('分应用代理', 'Per-app proxy'),
@@ -51,6 +79,8 @@ class SettingsScreen extends StatelessWidget {
                       MaterialPageRoute(builder: (_) => const AppProxyScreen()))),
             ]),
           _group(tr('通用', 'General'), [
+            _link(context, tr('流量统计', 'Traffic stats'), onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const UsageStatsScreen()))),
             _link(context, tr('邀请好友', 'Invite friends'), onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const InviteScreen()))),
             _row(tr('语言', 'Language'), tr('跟随系统', 'System'), locked: true),
@@ -191,9 +221,10 @@ class AccelSwitchRow extends StatefulWidget {
   final String hint;
   final Future<bool> Function() load;
   final Future<void> Function(bool) save;
-  final bool last;   // 末行不画下分隔线
+  final bool last;      // 末行不画下分隔线
+  final bool initial;   // 读到真实值前的占位态（加速优化=true 默认开；网络开关=false 默认关）
   const AccelSwitchRow({super.key, required this.label, required this.hint,
-    required this.load, required this.save, this.last = false});
+    required this.load, required this.save, this.last = false, this.initial = true});
   @override
   State<AccelSwitchRow> createState() => _AccelSwitchRowState();
 }
@@ -201,7 +232,7 @@ class AccelSwitchRow extends StatefulWidget {
 class _AccelSwitchRowState extends State<AccelSwitchRow> {
   bool _v = true;
   @override
-  void initState() { super.initState(); _init(); }
+  void initState() { super.initState(); _v = widget.initial; _init(); }
   Future<void> _init() async {
     final v = await widget.load();
     if (mounted) setState(() => _v = v);

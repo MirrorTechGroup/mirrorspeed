@@ -8,6 +8,7 @@ import '../services/app_proxy_store.dart';
 import '../vpn/singbox_config.dart';
 import '../utils/rule_set_assets.dart';
 import '../utils/dns_region.dart';
+import '../utils/net_options_store.dart';
 import 'vpn_provider.dart';
 
 /// 「免费节点」的**数据/编排层**（节点清单、测速、自动换节点）。
@@ -277,7 +278,12 @@ class SharedNodeProvider extends ChangeNotifier {
         includePackages: inc, excludePackages: exc,
         includeProcesses: incProc, excludeProcesses: excProc,
         cnRuleSetPath: cnRsPath, overseas: overseas,
-        ipv6: ipv6);
+        ipv6: ipv6,
+        // 「网络」高级开关与优质节点一致(全局用户偏好，默认关 opt-in)。
+        fakeip: await NetOptionsStore.fakeip(),
+        secureDns: await NetOptionsStore.secureDns(),
+        dnsLeakProtect: await NetOptionsStore.dnsLeak(),
+        killSwitch: await NetOptionsStore.killSwitch());
     await _vpn.runSharedTunnel(cfg, node: node);
   }
 

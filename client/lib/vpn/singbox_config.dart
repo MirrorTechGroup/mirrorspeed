@@ -61,6 +61,11 @@ class SingboxConfig {
     bool overseas = false,           // 海外方案：不加 airlane-cn 国内直连条件(无 GFW,国内外都经节点)
     bool ipv6 = false,               // 仅当系统确有可用 IPv6 时给 tun 加 v6 地址（见下）
     List<String>? forceProxyDomains, // 券商等"必须显示境外"的域名(服务端下发)：强制走代理，压过 airlane-cn
+    // ── 「网络」高级开关（NetOptionsStore，全部默认关 opt-in）──────────────
+    bool fakeip = false,             // fakeip：DNS 返回假 IP(198.18.0.0/22=1024)，按域名(sniff)路由，省真实 DNS 往返
+    bool secureDns = false,          // 安全 DNS：远端解析改用 DoH 加密(而非 TCP 明文)
+    bool dnsLeakProtect = false,     // 防 DNS 泄漏：国内域名也经隧道解析，不走本地明文 DNS(223.5.5.5)
+    bool killSwitch = false,         // 增强断网保护：Android 也开 strict_route(装防火墙规则堵逃逸)
   }) {
     // 选中节点的 outbound(强制 tag=proxy)
     final proxy = Map<String, dynamic>.from(outbound)..['tag'] = 'proxy';
@@ -149,6 +154,40 @@ class SingboxConfig {
       ];
     }
 
+    // ── DNS（含「网络」高级开关：安全DNS / 防泄漏 / fakeip）─────────────────
+    // 远端解析器：安全DNS 开 → DoH 加密(https)；否则 TCP 明文(皮实，坏节点对 DoH 常回 403/证书错)。
+    final String remoteAddr     = secureDns ? 'https://1.1.1.1/dns-query' : 'tcp://1.1.1.1';
+    final String remoteAuthAddr = secureDns ? 'https://8.8.8.8/dns-query' : 'tcp://8.8.8.8';
+    // 国内域名解析去向：防泄漏开 → 经隧道(remote)解析，不把国内浏览域名暴露给本地明文 DNS；
+    // 否则 local(223.5.5.5 直连，快但明文，ISP 可见)。注意：节点域名的 bootstrap 解析始终走
+    // default_domain_resolver=local（连隧道前的鸡生蛋，无法经隧道），这条无法消除、也只暴露节点域名。
+    final String cnDnsServer = dnsLeakProtect ? 'remote' : 'local';
+    // fakeip 仅非广告隧道启用：DNS 返回假 IP，流量靠 sniff 取域名在 route 层分流(本配置本就按域名)。
+    // 国内域名(airlane-cn)排在 fakeip 兜底之前，仍解析为真实 IP → 可被 ip_cidr 判直连，不受影响。
+    final bool useFakeip = fakeip && !adOnly;
+
+    final dns = <String, dynamic>{
+      'servers': [
+        {'tag': 'remote',      'address': remoteAddr,     'detour': 'proxy'},
+        {'tag': 'remote_auth', 'address': remoteAuthAddr, 'detour': 'proxy'},
+        {'tag': 'local',  'address': '223.5.5.5', 'detour': 'direct'},
+        {'tag': 'system', 'address': 'local',     'detour': 'direct'},
+        if (useFakeip) {'tag': 'fakeip', 'address': 'fakeip'},
+      ],
+      'rules': [
+        if (smart && !adOnly && useCnRuleSet) {'rule_set': 'airlane-cn', 'server': cnDnsServer},
+        if (useFakeip) {'query_type': ['A', 'AAAA'], 'server': 'fakeip'},
+      ],
+      'final': adOnly ? 'local' : 'remote',
+      'strategy': 'ipv4_only',
+      if (useFakeip) 'independent_cache': true,
+      if (useFakeip) 'fakeip': {
+        'enabled': true,
+        'inet4_range': '198.18.0.0/22',   // 1024 个假 IP(= fakeip 条目上限)
+        'inet6_range': 'fc00::/18',
+      },
+    };
+
     return {
       'log': logPath != null
           ? {'level': 'debug', 'output': logPath, 'timestamp': true}
@@ -163,26 +202,10 @@ class SingboxConfig {
         'clash_api': _kSelfManagedTun
             ? <String, dynamic>{'external_controller': '127.0.0.1:$kDesktopClashApiPort'}
             : <String, dynamic>{},
-        'cache_file': {'enabled': true, 'path': 'cache.db', 'store_fakeip': false},
+        // store_fakeip：fakeip 开启时把 域名→假IP 映射持久化到 cache.db，重启/重连后不丢。
+        'cache_file': {'enabled': true, 'path': 'cache.db', 'store_fakeip': useFakeip},
       },
-      'dns': {
-        'servers': [
-          // 代理侧解析：用 TCP plain DNS(而非 DoH)——坏节点常对 DoH 回 403/证书错，
-          // TCP DNS 只需代理能转发 TCP，皮实很多。主 Cloudflare + 权威 Google 兜底。
-          {'tag': 'remote',      'address': 'tcp://1.1.1.1', 'detour': 'proxy'},
-          {'tag': 'remote_auth', 'address': 'tcp://8.8.8.8', 'detour': 'proxy'},
-          // 直连侧：本地公共 DNS + 系统 DNS 兜底(解析节点域名/直连域名)
-          {'tag': 'local',  'address': '223.5.5.5', 'detour': 'direct'},
-          {'tag': 'system', 'address': 'local',     'detour': 'direct'},
-        ],
-        'rules': [
-          // 智能模式且有 airlane-cn 规则集时，国内域名走本地 DNS 解析（避免经代理 DNS 绕路）。
-          // 回退(无 rule_set)时不加此规则，国内域名经代理 DNS 解析(略慢但可用)。
-          if (smart && !adOnly && useCnRuleSet) {'rule_set': 'airlane-cn', 'server': 'local'},
-        ],
-        'final': adOnly ? 'local' : 'remote',
-        'strategy': 'ipv4_only',
-      },
+      'dns': dns,
       'inbounds': [
         {
           'type': 'tun',
@@ -199,7 +222,9 @@ class SingboxConfig {
           if (_kSelfManagedTun) 'mtu': 1400,
           'auto_route': true,
           // Windows 开 strict_route：强制所有流量进隧道、堵住泄漏。Apple 由系统管路由，不能开。
-          'strict_route': _kSelfManagedTun,
+          // 增强断网保护(killSwitch)：Android 也开 strict_route——sing-box 会装 nftables/iptables
+          // 规则拒绝一切不走 tun 的流量，即「隧道在但代理断」时也不漏。Apple 仍不能开(系统管路由)。
+          'strict_route': _kSelfManagedTun || (killSwitch && Platform.isAndroid),
           // TUN 协议栈：安卓 + Windows 用 system(系统/内核栈)——吞吐高。gvisor(用户态栈)在
           // Windows 上 TCP 吞吐很差(能连、大流量几乎跑不动，同一节点手机秒开、Windows 打不开)。
           // Apple(iOS/macOS)扩展里仍用 gvisor(系统栈在 NE 下不可用)。
