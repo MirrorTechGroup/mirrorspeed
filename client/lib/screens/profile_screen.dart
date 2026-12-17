@@ -1,6 +1,6 @@
 import 'invite_screen.dart';
 import 'app_proxy_screen.dart';
-import 'settings_screen.dart';
+import 'usage_stats_screen.dart';
 import '../services/iap_service.dart';
 import '../services/app_proxy_store.dart';
 import '../utils/dns_region.dart';
@@ -23,6 +23,8 @@ import '../theme.dart';
 import '../widgets/ms_top_controls.dart';
 import '../version.dart';
 import '../utils/portal_link.dart';
+import '../utils/accel_store.dart';
+import '../utils/net_options_store.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -157,13 +159,69 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
               const SizedBox(height: 16),
 
+              // ── 加速优化（默认开；关掉即本地禁用该项，改动重连生效）──────
+              _SectionLabel(tr('加速优化', 'Acceleration')),
+              _InfoCard(children: [
+                _SwitchRow(
+                  icon:  Icons.merge_type_rounded,
+                  label: tr('连接多路复用', 'Connection multiplexing'),
+                  hint:  tr('多条流复用少量连接，降握手暴露与重连开销（smux）',
+                            'Multiplex streams over fewer connections (smux)'),
+                  load:  AccelStore.mux,  save: AccelStore.setMux,  initial: true,
+                ),
+                _SwitchRow(
+                  icon:  Icons.rocket_launch_outlined,
+                  label: tr('抗丢包加速', 'Loss-resistant boost'),
+                  hint:  tr('固定速率发包、无视丢包，治被封线路的限速（Brutal）',
+                            'Fixed-rate congestion control (Brutal)'),
+                  load:  AccelStore.brutal, save: AccelStore.setBrutal, initial: true,
+                ),
+              ]),
+
+              const SizedBox(height: 16),
+
+              // ── 网络与安全（默认关；按需 opt-in，改动重连生效）──────────
+              _SectionLabel(tr('网络与安全', 'Network & security')),
+              _InfoCard(children: [
+                _SwitchRow(
+                  icon:  Icons.shield_moon_outlined,
+                  label: tr('增强断网保护', 'Kill switch'),
+                  hint:  tr('严格路由：隧道在而代理断时也阻断逃逸流量（需重连生效）',
+                            'Strict routing: block traffic escaping the tunnel (reconnect to apply)'),
+                  load:  NetOptionsStore.killSwitch, save: NetOptionsStore.setKillSwitch, initial: false,
+                ),
+                _SwitchRow(
+                  icon:  Icons.flash_on_outlined,
+                  label: tr('fakeip 加速', 'Fake-IP'),
+                  hint:  tr('DNS 返回假 IP、按域名直接分流，省真实 DNS 往返（本地缓存 1024 条，需重连生效）',
+                            'Return fake IPs & route by domain; faster (1024-entry cache, reconnect to apply)'),
+                  load:  NetOptionsStore.fakeip, save: NetOptionsStore.setFakeip, initial: false,
+                ),
+                _SwitchRow(
+                  icon:  Icons.enhanced_encryption_outlined,
+                  label: tr('安全 DNS', 'Secure DNS'),
+                  hint:  tr('远端解析改用 DoH 加密（而非明文），防窥探（需重连生效）',
+                            'Encrypt resolver queries with DoH (reconnect to apply)'),
+                  load:  NetOptionsStore.secureDns, save: NetOptionsStore.setSecureDns, initial: false,
+                ),
+                _SwitchRow(
+                  icon:  Icons.vpn_lock_outlined,
+                  label: tr('防 DNS 泄漏', 'DNS leak protection'),
+                  hint:  tr('所有域名解析都经隧道，不走本地明文 DNS（国内站点可能略慢，需重连生效）',
+                            'Resolve all domains through the tunnel (reconnect to apply)'),
+                  load:  NetOptionsStore.dnsLeak, save: NetOptionsStore.setDnsLeak, initial: false,
+                ),
+              ]),
+
+              const SizedBox(height: 16),
+
               // ── 功能列表 ────────────────────────────────────
               _InfoCard(children: [
                 _ActionRow(
-                  icon:  Icons.tune_rounded,
-                  label: tr('加速与网络设置', 'Acceleration & network'),
+                  icon:  Icons.bar_chart_rounded,
+                  label: tr('流量统计', 'Traffic stats'),
                   onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const SettingsScreen())),
+                      MaterialPageRoute(builder: (_) => const UsageStatsScreen())),
                 ),
                 _ActionRow(
                   icon:  Icons.card_giftcard_rounded,
@@ -902,6 +960,73 @@ class _AppearanceRow extends StatelessWidget {
       ]),
     );
   }
+}
+
+// ── 分组小标题（卡片上方的灰色大写标签，风格对齐原设置分组）────────
+class _SectionLabel extends StatelessWidget {
+  final String text;
+  const _SectionLabel(this.text);
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(left: 4, bottom: 8),
+    child: Align(
+      alignment: Alignment.centerLeft,
+      child: Text(text.toUpperCase(),
+        style: TextStyle(fontSize: 10, letterSpacing: 2, fontWeight: FontWeight.w600,
+          color: msNow.textSecondary.withOpacity(0.4))),
+    ),
+  );
+}
+
+// ── 开关行（icon + 标题 + 副标题 + Switch，嵌在 _InfoCard 里，不再跳转子页）──
+// load/save 走对应 Store；initial = 读到真实值前的占位（加速优化默认开、网络安全默认关）。
+class _SwitchRow extends StatefulWidget {
+  final IconData icon;
+  final String   label;
+  final String   hint;
+  final Future<bool> Function() load;
+  final Future<void> Function(bool) save;
+  final bool     initial;
+  const _SwitchRow({
+    required this.icon, required this.label, required this.hint,
+    required this.load, required this.save, this.initial = false,
+  });
+  @override
+  State<_SwitchRow> createState() => _SwitchRowState();
+}
+
+class _SwitchRowState extends State<_SwitchRow> {
+  late bool _v = widget.initial;
+  @override
+  void initState() { super.initState(); _init(); }
+  Future<void> _init() async {
+    final v = await widget.load();
+    if (mounted) setState(() => _v = v);
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+    child: Row(children: [
+      Icon(widget.icon, size: 17, color: msNow.textMuted),
+      const SizedBox(width: 12),
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(widget.label, style: TextStyle(color: msNow.textSecondary, fontSize: 14)),
+        Padding(padding: const EdgeInsets.only(top: 2),
+          child: Text(widget.hint,
+            style: TextStyle(fontSize: 11, color: msNow.textSecondary.withOpacity(0.4)))),
+      ])),
+      const SizedBox(width: 8),
+      Switch.adaptive(
+        value: _v,
+        activeColor: msNow.brand,
+        onChanged: (nv) async {
+          setState(() => _v = nv);
+          await widget.save(nv);
+        },
+      ),
+    ]),
+  );
 }
 
 // ── 操作行 ────────────────────────────────────────────────────
