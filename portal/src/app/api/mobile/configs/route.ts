@@ -240,8 +240,11 @@ export async function GET(req: NextRequest) {
           port:          srv.hy2_port,
           ports:         (srv.hy2_hop_min && srv.hy2_hop_max) ? `${srv.hy2_hop_min}-${srv.hy2_hop_max}` : null,
           obfs_password: srv.hy2_obfs ?? null,   // null/空 = 不加混淆
-          // 加速灰度：按 tier 下发 hy2 带宽(= 固定速率 brutal 式 CC)。客户端「抗丢包加速」开关可本地关。
-          ...(useAccel && accel!.bw ? { up_mbps: accel!.bw.up, down_mbps: accel!.bw.down } : {}),
+          // ⚠️ 不给 hy2 下发 up_mbps/down_mbps。hysteria2/QUIC 自带丢包自适应 CC；
+          // 一旦下发带宽就切成「固定速率 Brutal」——在 GFW 大比例丢包的路径上不退避、
+          // 一直对着丢包猛发，goodput 直接塌成 0（现象=连上但流量不通）。Brutal 只放在
+          // reality(TCP, kernel tcp-brutal) 这条路上，见下方 multiplex.brutal。
+          // （tier 限速改用 tc，见 [[project_bandwidth_cap_broken_singbox]]，不要借 hy2 带宽字段。）
         } : null,
         reality: (srv.reality_pbk) ? {
           server:     relayHost,
