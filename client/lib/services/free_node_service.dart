@@ -13,23 +13,12 @@ class FreeNodeService {
   static final FreeNodeService instance = FreeNodeService._();
   FreeNodeService._();
 
-  // ── 订阅源（按裸 IP 归属地选择）───────────────────────────────────────────
-  // 国内 / 兜底源（scanner.mirrorspeed.com）。主：http:10611（通用可达）；
-  // 备：https:10612（部分运营商端口被挡/证书问题）。http 明文已在
-  // network_security_config.xml 放行。
-  static const List<String> _cnHosts = [
-    'http://scanner.mirrorspeed.com:10611',
-    'https://scanner.mirrorspeed.com:10612',
-    'http://218.11.5.114:10611',        // 裸 IP 兜底：DNS 被污染/域名被墙时仍可达
+  // ── 订阅源（单域名 + /cn//noncn/ 路径前缀，按裸 IP 归属地选择）──────────────
+  // 境内走 /cn/（国内验证通过的列表），境外走 /noncn/（海外验证通过的列表）。
+  // http 明文端口 10611 已在 network_security_config.xml 放行。
+  static const List<String> _hosts = [
+    'http://freenodes.mirrorspeed.com:10611',
   ];
-  static const String _cnToken = '7385e047b29180935b3686c5';
-  // 海外源（土耳其，面向境外用户）。域名优先（换机/换 IP 不必发版），裸 IP 兜底
-  // （DNS 被污染/未生效时可达）。http 明文两者均已在 network_security_config.xml 放行。
-  static const List<String> _osHosts = [
-    'http://scanner-os.mirrorspeed.com:10611',
-    'http://185.93.70.165:10611',
-  ];
-  static const String _osToken = 'e1f4663359f4f29095d1f393';
 
   // 裸 IP 归属地判定结果缓存。null=未判定/无法识别。
   // 不能缓存一整个会话：用户出国/回国、或从国外热点漫游到国内接入点时，出口国家
@@ -113,15 +102,16 @@ class FreeNodeService {
     _egressAt = null;
   }
 
-  String _listPath(String token, bool top) =>
-      '/$token/${top ? 'clash_top50.yaml' : 'subscribe2.txt'}';
+  /// 订阅路径：境内 /cn/，境外 /noncn/；[top]=true 取精选清单，否则整份订阅。
+  String _subPath(bool cn, bool top) =>
+      '/${cn ? 'cn' : 'noncn'}/${top ? 'clash_top50.yaml' : 'subscribe.txt'}';
 
-  /// 依次尝试给定 host（同一 token），返回首个非空响应体；全失败返回 null。
-  Future<String?> _download(List<String> hosts, String token, bool top) async {
-    for (final host in hosts) {
+  /// 依次尝试各 host（同一分区），返回首个非空响应体；全失败返回 null。
+  Future<String?> _download(bool cn, bool top) async {
+    for (final host in _hosts) {
       try {
         final res = await http
-            .get(Uri.parse('$host${_listPath(token, top)}'),
+            .get(Uri.parse('$host${_subPath(cn, top)}'),
                 headers: {'User-Agent': 'MirrorSpeed'})
             .timeout(const Duration(seconds: 12));
         if (res.statusCode == 200 && res.bodyBytes.isNotEmpty) {
@@ -139,17 +129,10 @@ class FreeNodeService {
   /// 无法识别 → 国内/兜底源。全部失败返回空列表。
   Future<List<FreeNode>> fetch({bool top = false}) async {
     final inCn = await egressInChina();
-    final useOs = inCn == false;
-    lastEgressReport = '${lastEgressReport ?? ''} → 源=${useOs ? '土耳其(海外)' : '国内/兜底'}';
-    String? body;
-    if (useOs) {
-      // 境外：优先土耳其源；万一不通，兜底回国内源，保证总能拿到点。
-      body = await _download(_osHosts, _osToken, top)
-          ?? await _download(_cnHosts, _cnToken, top);
-    } else {
-      // 境内 or 无法识别：国内/兜底源。
-      body = await _download(_cnHosts, _cnToken, top);
-    }
+    final useCn = inCn != false;   // 境内 or 无法识别 → /cn/；境外 → /noncn/
+    lastEgressReport = '${lastEgressReport ?? ''} → 源=${useCn ? 'CN(国内验证)' : 'Non-CN(海外验证)'}';
+    // 首选对应分区；万一拿不到，兜底换另一分区再试，保证总能出点。
+    final body = await _download(useCn, top) ?? await _download(!useCn, top);
     if (body == null) return [];
     return _parseAny(body);
   }
@@ -167,12 +150,10 @@ class FreeNodeService {
   Future<List<String>> diagnose({bool top = false}) async {
     final inCn = await egressInChina();
     final region = inCn == null ? '无法识别' : (inCn ? '境内' : '境外');
-    final os = inCn == false;
-    final hosts = os ? _osHosts : _cnHosts;
-    final token = os ? _osToken : _cnToken;
-    final out = <String>['裸IP归属=$region → 源=${os ? '土耳其' : '国内/兜底'}'];
-    for (final host in hosts) {
-      final url = '$host${_listPath(token, top)}';
+    final useCn = inCn != false;
+    final out = <String>['裸IP归属=$region → 源=${useCn ? 'CN' : 'Non-CN'}'];
+    for (final host in _hosts) {
+      final url = '$host${_subPath(useCn, top)}';
       try {
         final sw = Stopwatch()..start();
         final res = await http

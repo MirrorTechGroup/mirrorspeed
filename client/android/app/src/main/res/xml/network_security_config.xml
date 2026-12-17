@@ -3,12 +3,11 @@
      订阅走原生 http:10611（https:10612 在部分运营商网络端口被挡/证书不匹配）。 -->
 <network-security-config>
     <domain-config cleartextTrafficPermitted="true">
+        <!-- 免费节点订阅源（单域名 + /cn//noncn/ 路径前缀，境内外共用）。 -->
+        <domain includeSubdomains="true">freenodes.mirrorspeed.com</domain>
+        <!-- 旧订阅源（保留兼容，域名未变仍可达则无害）。 -->
         <domain includeSubdomains="true">scanner.mirrorspeed.com</domain>
         <domain includeSubdomains="true">msscanner.mirrorquant.com</domain>
-        <!-- 国内源裸 IP 兜底（域名被污染时可达） -->
-        <domain includeSubdomains="false">218.11.5.114</domain>
-        <!-- 海外免费节点订阅源（土耳其，面向境外用户）：域名优先 + 裸 IP 兜底 -->
         <domain includeSubdomains="true">scanner-os.mirrorspeed.com</domain>
-        <domain includeSubdomains="false">185.93.70.165</domain>
     </domain-config>
 </network-security-config>
