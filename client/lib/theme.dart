@@ -88,15 +88,16 @@ class MsColors extends ThemeExtension<MsColors> {
       boxShadow: softShadow);
 
   static const dark = MsColors(
-    bg:            Color(0xFF05080A),
-    bgGradTop:     Color(0xFF0B1114),
-    card:          Color(0x0CFFFFFF),  // rgba(255,255,255,.045)
-    card2:         Color(0x13FFFFFF),  // rgba(255,255,255,.075)
-    cardBorder:    Color(0x13FFFFFF),  // rgba(255,255,255,.075)
-    divider:       Color(0x13FFFFFF),
+    // 深色整体抬亮一档：纯黑底(05080A)观感太闷，卡片与描边同步加强出层次。
+    bg:            Color(0xFF0A1013),
+    bgGradTop:     Color(0xFF121A1E),
+    card:          Color(0x12FFFFFF),  // rgba(255,255,255,.07)
+    card2:         Color(0x1AFFFFFF),  // rgba(255,255,255,.10)
+    cardBorder:    Color(0x1AFFFFFF),  // rgba(255,255,255,.10)
+    divider:       Color(0x16FFFFFF),
     textPrimary:   Color(0xFFEEF5F3),
     textSecondary: Color(0xFF8D9D9C),
-    textMuted:     Color(0xFF56676A),
+    textMuted:     Color(0xFF66797C),
     brand:         Color(0xFF34EDBB),
     brand2:        Color(0xFF20C4EC),
     onBrand:       Color(0xFF04140F),
@@ -105,19 +106,20 @@ class MsColors extends ThemeExtension<MsColors> {
     gold:          Color(0xFFE9C67F),
     goldBannerBg:  Color(0xFF211B0E),
     danger:        Color(0xFFF87171),
-    navBg:         Color(0xB80C1215),  // rgba(12,18,21,.72)
-    pill:          Color(0x13FFFFFF),
-    ringTrack:     Color(0x21FFFFFF),  // rgba(255,255,255,.13)
+    navBg:         Color(0xB8141D21),  // rgba(20,29,33,.72)
+    pill:          Color(0x1AFFFFFF),
+    ringTrack:     Color(0x29FFFFFF),  // rgba(255,255,255,.16)
     grad:          kGradDark,
   );
 
   static const light = MsColors(
-    bg:            Color(0xFFF2F6F5),
-    bgGradTop:     Color(0xFFE8EFED),
+    // 浅色拉低一档灰度：纯白底( F2F6F5 )+白卡片几乎无边界，背景压灰出层次。
+    bg:            Color(0xFFE5ECEA),
+    bgGradTop:     Color(0xFFDAE4E0),
     card:          Color(0xFFFFFFFF),
-    card2:         Color(0xFFF1F5F4),
-    cardBorder:    Color(0x120A1E1E),  // rgba(10,30,30,.07)
-    divider:       Color(0x120A1E1E),
+    card2:         Color(0xFFEDF3F1),
+    cardBorder:    Color(0x1F0A1E1E),  // rgba(10,30,30,.12)
+    divider:       Color(0x1A0A1E1E),
     textPrimary:   Color(0xFF0A1517),
     textSecondary: Color(0xFF5C6E6E),
     textMuted:     Color(0xFF93A3A2),

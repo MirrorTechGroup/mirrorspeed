@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show Platform;
+import 'dart:io' show Platform, InternetAddress, InternetAddressType;
 import 'dart:math' as math;
 import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
@@ -15,7 +15,6 @@ import '../models/free_node.dart';
 import '../models/server_config.dart';
 import '../utils/free_country.dart';
 import '../providers/vpn_provider.dart';
-import '../services/egress_probe.dart';
 import '../brand.dart';
 import '../theme.dart';
 import '../app.dart' show rootMessengerKey;
@@ -28,6 +27,7 @@ Future<void> _moveAppToBackground() async {
 }
 
 bool _updateDialogShown = false;
+Object? _latencyProbedFor;   // 已补测过延迟的节点 id
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
@@ -46,7 +46,7 @@ class HomeScreen extends StatelessWidget {
     }
 
     final realServers = auth.displayServers.where((s) => !s.isDisplayOnly).toList();
-    final server = vpn.activeServer ??
+    final server = vpn.displayServer ??
         (realServers.isNotEmpty
             ? realServers.first
             : (auth.displayServers.isNotEmpty ? auth.displayServers.first : null));
@@ -56,6 +56,15 @@ class HomeScreen extends StatelessWidget {
         (shared.preferShared && !vpn.isConnected && !vpnBusy);
 
     final connected     = showShared ? shared.isConnected : vpn.isConnected;
+
+    // 延迟兜底：已连接但没有任何延迟样本时，后台补测当前节点一轮（每节点一次）。
+    if (connected && !showShared && server != null &&
+        vpn.connectedPingMs == null && server.displayLatencyMs == null &&
+        _latencyProbedFor != server.id) {
+      _latencyProbedFor = server.id;
+      WidgetsBinding.instance.addPostFrameCallback((_) =>
+        vpn.measureLatencies([server], rounds: 1));
+    }
     final disconnecting = showShared ? shared.isDisconnecting : vpn.isDisconnecting;
     final connecting = (showShared ? (shared.isBusy || shared.autoTrying) : vpnBusy) && !disconnecting;
 
@@ -155,7 +164,8 @@ class HomeScreen extends StatelessWidget {
                       connected: connected,
                       connecting: connecting,
                       disconnecting: disconnecting,
-                      elapsed: vpn.elapsedFormatted,   // 免费连接也走同一 VpnProvider 计时器
+                      // 已连接副标：优质=当前连接模式(快速/强力/暴力)，免费=计时。
+                      elapsed: showShared ? vpn.elapsedFormatted : vpn.modeLabel,
                       onTap: (connecting || disconnecting) ? null : onConnect,
                     ),
 
@@ -534,32 +544,42 @@ class _SecLine extends StatefulWidget {
 }
 
 class _SecLineState extends State<_SecLine> {
-  EgressInfo? _info;
-  bool _probing = false;
+  String? _ip;
+  String _resolvingFor = '';
 
+  // 出口 IP = 所连节点的公网 IP。endpoint 可能是域名 → 本地解析成 IP 显示；
+  // 绝不显示域名本身、也绝不显示本机 IP（App 自身流量不一定过隧道，
+  // 走外部 IP echo 探测会拿到本机出口，不可靠，已废弃该方案）。
   @override
   void didUpdateWidget(covariant _SecLine old) {
     super.didUpdateWidget(old);
-    if (widget.connected && !old.connected) _probe();
-    if (!widget.connected && old.connected) {
-      EgressProbe.instance.reset();
-      setState(() => _info = null);
-    }
-    if (widget.connected && widget.server?.id != old.server?.id) _probe(force: true);
+    if (widget.connected && _resolvingFor != _host()) _resolve();
+    if (!widget.connected && old.connected) setState(() => _ip = null);
   }
 
   @override
   void initState() {
     super.initState();
-    if (widget.connected) _probe();
+    if (widget.connected) _resolve();
   }
 
-  Future<void> _probe({bool force = false}) async {
-    if (_probing) return;
-    _probing = true;
-    final info = await EgressProbe.instance.probe(force: force);
-    if (mounted) setState(() => _info = info);
-    _probing = false;
+  String _host() =>
+      widget.sharedNode?.server ?? widget.server?.endpoint ?? '';
+
+  Future<void> _resolve() async {
+    final host = _host();
+    if (host.isEmpty) return;
+    _resolvingFor = host;
+    if (RegExp(r'^\d{1,3}(\.\d{1,3}){3}$').hasMatch(host)) {
+      if (mounted) setState(() => _ip = host);
+      return;
+    }
+    try {
+      final addrs = await InternetAddress.lookup(host);
+      final ip = addrs.firstWhere((a) => a.type == InternetAddressType.IPv4,
+          orElse: () => addrs.first).address;
+      if (mounted && _resolvingFor == host) setState(() => _ip = ip);
+    } catch (_) {}
   }
 
   @override
@@ -575,23 +595,18 @@ class _SecLineState extends State<_SecLine> {
             style: TextStyle(fontSize: 11.5, color: ms.textSecondary)),
         ])));
     }
-    // 已连接：优先真实出口探测，探测中/失败回落到节点自身信息。
-    String text;
-    if (_info != null) {
-      text = 'IP ${_info!.ip}'
-          + (_info!.place.isNotEmpty ? ' · ${_info!.place}' : '')
-          + (_info!.isp.isNotEmpty ? ' · ${_info!.isp}' : '');
-    } else if (widget.sharedNode != null) {
+    // 地区：免费节点取国家码标签，优质节点取下发数据里的国家+城市。
+    String place;
+    if (widget.sharedNode != null) {
       final key = freeCountryKey(widget.sharedNode!.name);
-      text = 'IP ${widget.sharedNode!.server}'
-          + (key.isNotEmpty ? ' · ${freeCountryLabel(key, Brand.isZh)}' : '');
-    } else if (widget.server != null) {
-      final s = widget.server!;
-      final loc = s.location.isNotEmpty ? ' ${s.location}' : '';
-      text = 'IP ${s.endpoint} · ${countryLabel(s.isoCountry, Brand.isZh)}$loc';
+      place = key.isNotEmpty ? freeCountryLabel(key, Brand.isZh) : '';
     } else {
-      text = '…';
+      final s = widget.server;
+      place = s == null ? ''
+          : countryLabel(s.isoCountry, Brand.isZh)
+            + (s.location.isNotEmpty ? ' ${s.location}' : '');
     }
+    final text = 'IP ${_ip ?? '…'}' + (place.isNotEmpty ? ' · $place' : '');
     return Center(child: Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Row(mainAxisSize: MainAxisSize.min, children: [

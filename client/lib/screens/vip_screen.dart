@@ -43,10 +43,9 @@ const List<_Plan> _kPlans = [
   _Plan('biennial',  '两年',   '2-Year',    24, 192, 21.00),
 ];
 
-enum _Tab { iap, web, custom }
+enum _Tab { iap, web }
 
-// 官网购买的支付方式（.pay 三列）：alipay / wechat_pay / card。
-// card 走 Stripe 卡支付：portal 不支持 autopay 直达，落到计费页由用户点卡支付。
+// 官网购买的支付方式（.pay 两列）：alipay / wechat_pay。
 
 class _VipScreenState extends State<VipScreen> {
   /// 本平台是否有 App Store 内购（iOS + macOS）。
@@ -202,7 +201,6 @@ class _VipScreenState extends State<VipScreen> {
               // Apple 的「应用内购」栏用真实 App Store 商品价；其它平台用官网价 ×1.2。
               if (_tab == _Tab.iap)    ...(_appStore ? _appStoreTab() : _iapTab()),
               if (_tab == _Tab.web)    ..._webTab(),
-              if (_tab == _Tab.custom) ..._customTab(),
             ],
           ]),
         ),
@@ -313,7 +311,6 @@ class _VipScreenState extends State<VipScreen> {
       child: Row(children: [
         seg(_Tab.iap,    tr('应用内购', 'In-App')),
         if (_showWebBuy) seg(_Tab.web,    tr('官网购买', 'Website')),
-        if (_showWebBuy) seg(_Tab.custom, tr('私人定制', 'Custom')),
       ]),
     );
   }
@@ -445,12 +442,9 @@ class _VipScreenState extends State<VipScreen> {
       Row(children: [
         _payCell('alipay', tr('支付宝', 'Alipay'),
           const Color(0xFF1677FF), '支', recommend: true),
-        const SizedBox(width: 8),
+        const SizedBox(width: 12),
         _payCell('wechat_pay', tr('微信支付', 'WeChat'),
           const Color(0xFF07C160), '微'),
-        const SizedBox(width: 8),
-        _payCell('card', tr('银行卡', 'Card'),
-          const Color(0xFF334155), null, icon: Icons.credit_card_rounded),
       ]),
       // .cta：金色主按钮（按选中套餐/方式出文案）+ 协议行。
       const SizedBox(height: 16),
@@ -476,7 +470,6 @@ class _VipScreenState extends State<VipScreen> {
   String _payLabel(String m) {
     switch (m) {
       case 'wechat_pay': return tr('微信支付', 'WeChat Pay');
-      case 'card':       return tr('银行卡支付', 'Card');
       default:           return tr('支付宝支付', 'Alipay');
     }
   }
@@ -490,7 +483,7 @@ class _VipScreenState extends State<VipScreen> {
       onTap: () => setState(() => _payMethod = key),
       child: Stack(clipBehavior: Clip.none, children: [
         Container(
-          padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 4),
+          padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 4),
           decoration: BoxDecoration(
             color: ms.card, borderRadius: BorderRadius.circular(16),
             border: Border.all(color: on ? ms.brand : ms.cardBorder,
@@ -499,17 +492,15 @@ class _VipScreenState extends State<VipScreen> {
               blurRadius: 20, offset: const Offset(0, 8), spreadRadius: -6)]
               : ms.softShadow),
           child: Column(children: [
-            Container(width: 28, height: 28, alignment: Alignment.center,
+            Container(width: 34, height: 34, alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: bg, borderRadius: BorderRadius.circular(9),
-                gradient: key == 'card'
-                    ? const LinearGradient(colors: [Color(0xFF334155), Color(0xFF0F172A)]) : null),
+                color: bg, borderRadius: BorderRadius.circular(10)),
               child: icon != null
                   ? Icon(icon, size: 14, color: Colors.white)
-                  : Text(glyph!, style: const TextStyle(fontSize: 13,
+                  : Text(glyph!, style: const TextStyle(fontSize: 15,
                       fontWeight: FontWeight.w800, color: Colors.white))),
-            const SizedBox(height: 5),
-            Text(label, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600,
+            const SizedBox(height: 7),
+            Text(label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600,
               color: ms.textPrimary)),
           ]),
         ),
@@ -556,40 +547,8 @@ class _VipScreenState extends State<VipScreen> {
   // 复用 App 登录态跳转官网完成人民币支付（openPortal 走 /auth/app-bridge 免重复登录）。
   // card 无 autopay 直达 → 落计费页由用户选 Stripe 卡支付。
   void _payWeb(String method) {
-    if (method == 'card') {
-      openPortal('/dashboard/billing?plan=$_pick');
-      return;
-    }
     openPortal('/dashboard/billing?plan=$_pick&method=$method&autopay=1');
   }
-
-  // ── Tab 3：私人定制 ──────────────────────────────────────────────
-  static const String _kSupportUrl = 'https://www.mirrorspeed.com/support';
-  void _openSupport() => launchUrl(Uri.parse(_kSupportUrl), mode: LaunchMode.externalApplication);
-
-  Future<void> _openUrl(String url) =>
-      launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-
-  List<Widget> _customTab() => [
-    _customCard(Icons.dns_rounded, tr('共享VPS', 'Shared VPS'),
-      tr('多人共享，高性价比入门', 'Shared VPS, best value'), tr('低至 ¥8/月', 'from ¥8/mo'),
-      onTap: () => _openUrl('https://poolvip.airlane.cloud/products?kind=vps')),
-    const SizedBox(height: 10),
-    _customCard(Icons.home_rounded, tr('家宽住宅', 'Residential'),
-      tr('真实家庭住宅 IP', 'Real residential IP'), tr('低至 ¥30/月', 'from ¥30/mo'),
-      onTap: () => _openUrl('https://poolvip.airlane.cloud/products?kind=proxy')),
-    const SizedBox(height: 10),
-    _customCard(Icons.rocket_launch_rounded, tr('独享VPS', 'Dedicated VPS'),
-      tr('独享资源，稳定低延迟', 'Dedicated VPS, low latency'), tr('低至 ¥50/月', 'from ¥50/mo'),
-      onTap: () => _openUrl('https://poolvip.airlane.cloud/products?kind=vps')),
-    const SizedBox(height: 10),
-    _customCard(Icons.support_agent_rounded, tr('其他定制', 'Other'),
-      tr('有特殊需求？联系我们', 'Custom needs? Contact us'), tr('联系客服', 'Contact'),
-      onTap: _openSupport),
-    const SizedBox(height: 12),
-    Center(child: Text(tr('定制方案由客服1对1对接', 'Custom plans handled 1:1 by support'),
-      style: TextStyle(fontSize: 10, color: msNow.textSecondary.withOpacity(0.4)))),
-  ];
 
   // ── 通用套餐行（.pl：选中金边+金底染色；左 ck 圆勾+名称+副标，右价格）──
   Widget _planRow(_Plan p, {required bool selected, required VoidCallback onTap,
@@ -643,28 +602,6 @@ class _VipScreenState extends State<VipScreen> {
     );
   }
 
-  Widget _customCard(IconData icon, String title, String desc, String price, {VoidCallback? onTap}) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: msNow.cardDeco(r: 16),
-        child: Row(children: [
-          Container(width: 40, height: 40, alignment: Alignment.center,
-            decoration: BoxDecoration(color: msNow.brand.withOpacity(0.15), borderRadius: BorderRadius.circular(12)),
-            child: Icon(icon, size: 20, color: msNow.brand)),
-          const SizedBox(width: 14),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 2),
-            Text(desc, style: TextStyle(fontSize: 11, color: msNow.textSecondary.withOpacity(0.45))),
-          ])),
-          Text(price, style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: msNow.brand)),
-          if (onTap != null) Icon(Icons.chevron_right_rounded, size: 18, color: msNow.textSecondary.withOpacity(0.3)),
-        ]),
-      ),
-    );
-  }
 }
 
 // .vip::before 斜纹：115° 方向、间距 22px、宽 1px 的细金纹。

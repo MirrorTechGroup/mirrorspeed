@@ -69,6 +69,9 @@ class VpnProvider extends ChangeNotifier {
 
   VpnStatus     _status        = VpnStatus.disconnected;
   ServerConfig? _activeServer;
+  // _lastServer：上次连接过的节点，断开后**不清除**（主页/列表显示「当前节点」
+  // 用它兜底；此前断开后 _activeServer=null 会回落到列表首个节点，显示错乱）。
+  ServerConfig? _lastServer;
   /// 当前隧道来源(合并后统一状态机)：免费连接经 runSharedTunnel 置为 free。
   ConnSource    _source        = ConnSource.premium;
   ConnSource get source => _source;
@@ -154,6 +157,8 @@ class VpnProvider extends ChangeNotifier {
 
   VpnStatus     get status       => _status;
   ServerConfig? get activeServer => _activeServer;
+  /// 当前应展示的节点：连接中=真实连接节点；未连接=上次连接的节点（可能为 null）。
+  ServerConfig? get displayServer => _activeServer ?? _lastServer;
   int?          get elapsedSecs  => _elapsedSecs;
   String?       get error        => _error;
   VpnProtocol   get protocol     => _protocol;
@@ -312,6 +317,7 @@ class VpnProvider extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     final id = prefs.getString('last_server_id');
     _activeServer = real.firstWhere((s) => s.id == id, orElse: () => real.first);
+    _lastServer   = _activeServer;
     notifyListeners();
   }
 
@@ -419,6 +425,7 @@ class VpnProvider extends ChangeNotifier {
     _source           = ConnSource.premium;   // 优质连接：本条隧道归优质
     activeFreeNode    = null;
     _activeServer     = server;
+    _lastServer       = server;
     _userInitiatedDisconnect = false;  // 新的连接尝试，解除断开锁
     _forcedLayer      = null;          // 新连接从用户选的模式起（降级状态清零）
     _degrading        = false;
