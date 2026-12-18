@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../utils/portal_link.dart';
+import '../widgets/traffic_card.dart';
 import '../providers/auth_provider.dart';
 import '../providers/shared_node_provider.dart';
 import '../models/free_node.dart';
@@ -205,6 +206,14 @@ class HomeScreen extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 12),
+
+                    // 实时流量卡（下载/上传速率 + 今日已用 + 火花线），优质/免费统一读引擎计量
+                    if (connected)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 18),
+                        child: TrafficCard(),
+                      ),
+                    if (connected) const SizedBox(height: 12),
 
                     if (Brand.showSmartRouting)
                       Padding(

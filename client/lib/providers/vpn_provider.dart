@@ -138,6 +138,13 @@ class VpnProvider extends ChangeNotifier {
   int?               _statsBaseline;         // 上次轮询的隧道累计值，用于求增量
   int?               _quotaBytes;            // 服务器下发的今日上限（仅用于流量展示）
   Timer?             _usageTimer;
+  // 实时流量滑窗：EMA(α=0.4) 平滑后的速率，1s/点、容量 150（≈2.5min），
+  // 供主页流量卡 sparkline；断连清空——重连后曲线从零长，不拼接上个会话。
+  final List<double> _downRateHist = [];
+  final List<double> _upRateHist   = [];
+  double             _emaDown      = 0;
+  double             _emaUp        = 0;
+  int                _lastPersistMs = 0;      // _persistUsage 节流（1s 轮询下 15s 落一次盘）
 
   // 连接后的实时延迟（展示用）：连上后每 30s 探测一次外网 RTT，经算法优化后展示，
   // 不再沿用连接前冻结的节点延迟。断开清空。
@@ -174,6 +181,11 @@ class VpnProvider extends ChangeNotifier {
 
   // ── 本地用量/试用对外接口 ────────────────────────────────────
   int   get dailyUsed     => _dailyUsed;
+  /// 实时流量：EMA 平滑速率（字节/秒）与滑窗（1s/点，容量 150）。优质/免费共用。
+  int get downBps => _downBps;
+  int get upBps   => _upBps;
+  List<double> get downRateHist => _downRateHist;
+  List<double> get upRateHist   => _upRateHist;
   // 实时上/下行速率（格式化字符串，如 "1.2 MB/s"），未连接时为 "0 B/s"
   String get downloadSpeedStr => _fmtBps(_downBps);
   String get uploadSpeedStr   => _fmtBps(_upBps);
@@ -364,6 +376,7 @@ class VpnProvider extends ChangeNotifier {
         _stopDiagPolling();
         _stopTimer();
         _usageTimer?.cancel();   // 隧道已断，停止用量轮询（不再有适配器可读）
+        _resetRateHist();        // 断连清窗：重连后曲线从零长
         _stopConnectedPing();
         // 中继切换过程中不清除 activeServer；
         // _switchingToRelay 在此处故意不重置——需等到
@@ -843,6 +856,7 @@ class VpnProvider extends ChangeNotifier {
     // 免费节点的「已连接」只经过这里 —— _onStage 对 owner=free 的事件直接 return，
     // 所以 _startUsagePolling 那条路走不到，计时必须在此启动，否则连接时长恒 00:00。
     if (_timer == null) _startTimer();
+    _startUsagePolling();   // 速率计量同理：免费连接也走本侧引擎计数（实时流量卡/今日已用统一数据源）
     notifyListeners();
   }
 
@@ -1200,13 +1214,15 @@ class VpnProvider extends ChangeNotifier {
     _usageTimer?.cancel();
     _rollDayIfNeeded();
     _pollUsage();   // 立即建立基线
-    _usageTimer = Timer.periodic(const Duration(seconds: 5), (_) => _pollUsage());
+    _usageTimer = Timer.periodic(const Duration(seconds: 1), (_) => _pollUsage());
   }
 
   Future<void> _stopUsagePolling() async {
     _usageTimer?.cancel();
     _usageTimer = null;
     await _pollUsage();   // 结算最后一段
+    _persistUsage();      // 节流可能跳过最后一笔，断开时补写
+    _resetRateHist();
   }
 
   /// 最近一次 ensurePeer（在目标服务器上确保本机 peer 存在）的结果。
@@ -1256,21 +1272,24 @@ class VpnProvider extends ChangeNotifier {
     _rollDayIfNeeded();
     final rx = rxtx.isNotEmpty ? rxtx[0] : -1;
     final tx = rxtx.length > 1 ? rxtx[1] : -1;
-    if (rx < 0 || tx < 0) { _downBps = 0; _upBps = 0; return; }
+    if (rx < 0 || tx < 0) { _downBps = 0; _upBps = 0; _pushRate(0, 0); return; }
 
-    // 速率 = 增量 / 时间间隔
+    // 速率 = 增量 / 时间间隔；EMA(α=0.4) 平滑后既做展示值也进滑窗。
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     if (_lastRx >= 0 && _lastSpeedMs > 0) {
       final dt = (nowMs - _lastSpeedMs) / 1000.0;
       if (dt >= 0.5) {
         final dRx = rx - _lastRx, dTx = tx - _lastTx;
-        _downBps = dRx > 0 ? (dRx / dt).round() : 0;
-        _upBps   = dTx > 0 ? (dTx / dt).round() : 0;
+        _emaDown = (dRx > 0 ? dRx / dt : 0.0) * 0.4 + _emaDown * 0.6;
+        _emaUp   = (dTx > 0 ? dTx / dt : 0.0) * 0.4 + _emaUp   * 0.6;
+        _downBps = _emaDown.round();
+        _upBps   = _emaUp.round();
         _lastRx = rx; _lastTx = tx; _lastSpeedMs = nowMs;
       }
     } else {
       _lastRx = rx; _lastTx = tx; _lastSpeedMs = nowMs;
     }
+    _pushRate(_emaDown, _emaUp);   // 首样本无前值速率为 0，滑窗照样进点
 
     // 今日总用量（rx+tx）
     final total = rx + tx;
@@ -1278,8 +1297,24 @@ class VpnProvider extends ChangeNotifier {
     var delta = total - _statsBaseline!;
     if (delta < 0) delta = total;          // 计数归零（隧道重启）
     _statsBaseline = total;
-    if (delta > 0) { _dailyUsed += delta; _persistUsage(); }
+    if (delta > 0) {
+      _dailyUsed += delta;
+      // 1s 轮询下节流落盘（15s 一次）；断开前的最终结算在 _stopUsagePolling 补写。
+      if (nowMs - _lastPersistMs >= 15000) { _lastPersistMs = nowMs; _persistUsage(); }
+    }
     notifyListeners();
+  }
+
+  void _pushRate(double down, double up) {
+    _downRateHist.add(down);
+    _upRateHist.add(up);
+    if (_downRateHist.length > 150) { _downRateHist.removeAt(0); _upRateHist.removeAt(0); }
+  }
+
+  void _resetRateHist() {
+    _downRateHist.clear(); _upRateHist.clear();
+    _emaDown = 0; _emaUp = 0; _downBps = 0; _upBps = 0;
+    _lastRx = -1; _lastTx = -1; _lastSpeedMs = 0;
   }
 
   // ── 时间试用实现（#3）+ 看广告延长（#4）─────────────────────────
