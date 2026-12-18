@@ -299,6 +299,30 @@ class ApiService {
     }
   }
 
+  // ── 节点质量(cms 自建,公开只读)─────────────────────────────────
+  /// cms 控制机域名：节点忙闲分(load_percent)高频刷新专用通道。数据与官网
+  /// /api/servers 同口径(本就公开)，走自建 Oracle,不占 Vercel/Supabase 额度。
+  static const String _kCmsBase = 'https://cms.mirrorspeed.com';
+
+  /// 拉各节点最新质量分 {serverId: loadPercent}。失败静默返回 null，调用方保留旧值。
+  Future<Map<String, int>?> fetchNodeQuality() async {
+    try {
+      final res = await http.get(Uri.parse('$_kCmsBase/nodes'))
+          .timeout(_kNetTimeout);
+      if (res.statusCode != 200) return null;
+      final j = jsonDecode(res.body) as Map<String, dynamic>;
+      final out = <String, int>{};
+      for (final n in (j['nodes'] as List?) ?? const []) {
+        final id = n['id']?.toString();
+        if (id == null || id.isEmpty) continue;
+        out[id] = (n['load_percent'] as num?)?.toInt() ?? 0;
+      }
+      return out;
+    } catch (_) {
+      return null;
+    }
+  }
+
   // ── 删除账号（Apple Guideline 5.1.1(v)：支持注册就必须支持 App 内删除）──
   /// 永久删除当前账号。成功返回服务端响应，失败抛异常（调用方展示 message）。
   ///

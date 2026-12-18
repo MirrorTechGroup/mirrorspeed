@@ -88,6 +88,10 @@ _LOCK = threading.Lock()
 _STATE = {}
 _SERVERS = []          # [{name, api_url, api_secret, lifecycle_state}]
 _SERVERS_TS = 0.0
+# App 端公开的节点质量表(GET /nodes;字段同 portal /api/servers 公开口径)。
+# load_percent 由 ms-sync-servers 每 60s 写 vpn_servers,这里每轮同步一次,
+# 让 App 高频刷新忙闲档位全部走自建 cms,不占 Vercel/Supabase 额度。
+_NODES_PUBLIC = {"ts": 0.0, "nodes": []}
 # 用户/套餐汇总(Oracle 直接查 Supabase,不经 Vercel)。
 _USERS = {"summary": {}, "list": [], "ts": 0.0, "err": ""}
 _USERS_TS = 0.0
@@ -116,6 +120,31 @@ def _refresh_servers():
     ) or []
     _SERVERS = [r for r in rows if r.get("api_url") and r.get("api_secret")]
     _SERVERS_TS = time.time()
+
+
+def _refresh_nodes_public():
+    """每 POLL_SEC 刷一次公开质量表(load_percent 分钟级新鲜度);失败保留上一轮。"""
+    global _NODES_PUBLIC
+    try:
+        rows = _supabase_get(
+            "vpn_servers?is_active=eq.true&sb_enabled=eq.true"
+            "&select=id,name,display_name,flag_emoji,location,endpoint,status,load_percent"
+        ) or []
+        _NODES_PUBLIC = {
+            "ts": time.time(),
+            "nodes": [{
+                "id":           r.get("id"),
+                "name":         r.get("name"),
+                "display_name": r.get("display_name"),
+                "flag_emoji":   r.get("flag_emoji"),
+                "location":     r.get("location"),
+                "endpoint":     r.get("endpoint"),
+                "status":       r.get("status"),
+                "load_percent": r.get("load_percent"),
+            } for r in rows],
+        }
+    except Exception as e:
+        print(f"[monitor] nodes-public refresh failed: {e}", file=sys.stderr)
 
 
 def _supabase_paged(base):
@@ -456,6 +485,7 @@ def _poll_loop():
                 _refresh_users()
             if time.time() - _USERLIST_TS > USERLIST_REFRESH_SEC or not _USERLIST.get("ts"):
                 _refresh_userlist()   # 自带闸:拿不到可用节点 secret 时直接返回
+            _refresh_nodes_public()
             srvs = list(_SERVERS)
             if srvs:
                 with ThreadPoolExecutor(max_workers=min(12, len(srvs))) as ex:
@@ -571,6 +601,10 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/healthz":
             self._send(200, {"ok": True})
+            return
+        if path == "/nodes":
+            # 公开只读(App 端忙闲档位高频刷新;数据同官网 /api/servers 公开口径,不含密钥)
+            self._send(200, dict(_NODES_PUBLIC))
             return
         if path == "/node/users":
             # 节点拉全量名单(Oracle 当中转)。鉴权=节点自己的 X-API-Secret;支持 ETag/304。

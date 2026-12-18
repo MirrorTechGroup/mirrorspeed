@@ -131,6 +131,7 @@ class ServerConfig {
     port:        (j['port'] as num?)?.toInt() ?? 51820,
     wgConf:      '',          // 占位：未登录无配置
     latencyMs:   (j['latency_ms'] as num?)?.toInt(),
+    loadPercent: (j['load_percent'] as num?)?.toInt() ?? 0,
   );
 
   /// 是否为「仅展示」的公开节点（无可用配置，连接前需登录）。

@@ -128,6 +128,7 @@ class AuthProvider extends ChangeNotifier {
       ApiService.instance.fetchAnnouncement(),
     ]);
     _publicServers = results[0] as List<ServerConfig>;
+    refreshNodeQuality();
     if (!_kNoInAppUpdate) {
       final ver    = results[1] as Map<String, String?>?;
       _latestVersion = ver?['version'];
@@ -153,6 +154,7 @@ class AuthProvider extends ChangeNotifier {
         _publicServers = list;
         notifyListeners();
       }
+      refreshNodeQuality();
     } catch (_) {
       // 静默：下次进入节点页/定时刷新再试
     } finally {
@@ -248,6 +250,24 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 用 cms(自建)最新质量分刷新节点忙闲档位。
+  /// configs/public 响应里的 load_percent 是拉取时快照；cms 上每 60s 更新，
+  /// 节点页进入/定时刷新时调用，档位分钟级新鲜且不占 Vercel/Supabase 额度。
+  /// 失败静默（沿用 configs 里的旧值）。
+  Future<void> refreshNodeQuality() async {
+    final q = await ApiService.instance.fetchNodeQuality();
+    if (q == null || q.isEmpty) return;
+    var changed = false;
+    for (final s in [...servers, ..._publicServers]) {
+      final v = q[s.id];
+      if (v != null && v != s.loadPercent) {
+        s.loadPercent = v;
+        changed = true;
+      }
+    }
+    if (changed) notifyListeners();
+  }
+
   // ── 刷新配置 ─────────────────────────────────────────────────
   Future<void> refreshConfigs() async {
     final devId = _deviceId ?? await _storage.read(key: 'device_id');
@@ -270,6 +290,7 @@ class AuthProvider extends ChangeNotifier {
     } catch (e) {
       _error = e.toString();
     }
+    refreshNodeQuality();   // cms 打补丁最新忙闲分(不阻塞/不报错)
     // 缓存会员标记：付费用户(无每日额度)下次冷启动可跳过开屏广告（#2）。
     await _persistMemberFlag();
     notifyListeners();

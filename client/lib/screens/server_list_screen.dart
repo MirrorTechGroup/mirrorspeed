@@ -43,6 +43,7 @@ class _ServerListScreenState extends State<ServerListScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final auth    = context.read<AuthProvider>();
       auth.ensurePublicServers();   // 启动时那次拉取失败的话，这里补拉
+      auth.refreshNodeQuality();    // cms 最新忙闲分
       final servers = auth.displayServers;
       // 初次只测 1 轮(每节点并行、2s 超时)→ 列表秒出；之后 30s 定时刷新(也 1 轮)再精修。
       context.read<VpnProvider>().measureLatencies(servers, rounds: 1);
@@ -55,6 +56,7 @@ class _ServerListScreenState extends State<ServerListScreen> {
     _refreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (!mounted) return;
       context.read<AuthProvider>().ensurePublicServers();
+      context.read<AuthProvider>().refreshNodeQuality();
       final servers = context.read<AuthProvider>().displayServers;
       context.read<VpnProvider>().measureLatencies(servers, rounds: 1);
     });
