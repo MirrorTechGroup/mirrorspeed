@@ -16,14 +16,17 @@ Future<void> main() async {
 
   // redroid/模拟器等容器环境：tun 必须用 gvisor 用户态栈。system(内核)栈在容器网络命名空间
   // 里配不了接口("configure tun interface: Cannot create interface")→ 一连就断、0 流量。
-  // 真机(isPhysicalDevice=true 且 hardware!=redroid)不受影响，维持 system(高吞吐)。启动探测一次。
+  // Android 现已默认 gVisor(个别真机 system 栈静默丢包且无法探测，见 singbox_config.dart)，
+  // 本探测保留为 MS_FORCE_SYSTEM 误开在容器上时的兜底。MS_FORCE_GVISOR 为测试用强开。启动探测一次。
   if (!kIsWeb && Platform.isAndroid) {
     try {
       final a = await DeviceInfoPlugin().androidInfo;
       final brand = a.brand.toLowerCase();
       final mfr = a.manufacturer.toLowerCase();
       final model = a.model.toLowerCase();
-      SingboxConfig.forceGvisor = a.hardware == 'redroid' ||
+      SingboxConfig.forceGvisor =
+          const bool.fromEnvironment('MS_FORCE_GVISOR') ||
+          a.hardware == 'redroid' ||
           brand.contains('redroid') ||
           mfr.contains('redroid') ||
           model.contains('redroid') ||

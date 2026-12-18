@@ -32,11 +32,17 @@ const String _kRuleSetDir = r'$RULESET_DIR';
 ///   [cnRuleSet]   中国 IP 规则集(智能分流用;为空则退化为仅按 geoip=cn 直连)
 ///   [adOnly]      true=广告受限隧道:只放行 Google 广告域名走代理,其余直连
 class SingboxConfig {
-  /// 运行在 redroid/模拟器等容器环境时置 true：强制 tun 用 gvisor(纯用户态栈,只读写 fd)。
-  /// 容器的网络命名空间里 system(内核)栈配 tun 接口会失败("configure tun interface:
-  /// Cannot create interface")——netlink 建接口/配路由受限。真机维持 false → system(高吞吐)。
-  /// 由 App 启动(main.dart)用 device_info_plus 探测后设置。
+  /// 强制 tun 用 gvisor(纯用户态栈,只读写 fd) 的覆盖开关。两个来源：
+  ///   1) dart-define MS_FORCE_SYSTEM 的反向兜底——见 _forceSystemStack；
+  ///   2) main.dart 用 device_info_plus 探测到 redroid/模拟器时置 true（容器
+  ///      的网络命名空间里 system(内核)栈配 tun 接口必失败）。
+  /// 现状下 Android 默认即 gVisor，本开关只在 MS_FORCE_SYSTEM 也开时仲裁。
   static bool forceGvisor = false;
+
+  /// 逃逸舱口：MS_FORCE_SYSTEM=true 让 Android 回到 system(内核)栈。
+  /// 仅用于性能对比/回归测试——个别设备(实测 SM-G986B/Exynos/Android13)
+  /// system 栈静默丢包且 App 侧无法探测（见下方 stack 注释），不能对用户默认开。
+  static const _forceSystemStack = bool.fromEnvironment('MS_FORCE_SYSTEM');
 
   static const List<String> _adDomains = [
     'doubleclick.net',
@@ -226,13 +232,20 @@ class SingboxConfig {
           // 增强断网保护(killSwitch)：Android 也开 strict_route——sing-box 会装 nftables/iptables
           // 规则拒绝一切不走 tun 的流量，即「隧道在但代理断」时也不漏。Apple 仍不能开(系统管路由)。
           'strict_route': _kSelfManagedTun || (killSwitch && Platform.isAndroid),
-          // TUN 协议栈：安卓 + Windows 用 system(系统/内核栈)——吞吐高。gvisor(用户态栈)在
-          // Windows 上 TCP 吞吐很差(能连、大流量几乎跑不动，同一节点手机秒开、Windows 打不开)。
-          // Apple(iOS/macOS)扩展里仍用 gvisor(系统栈在 NE 下不可用)。
-          // redroid/模拟器(forceGvisor)：system 栈在容器网络命名空间里建不了接口 → 退回 gvisor。
+          // TUN 协议栈：
+          //   Android 默认 gvisor(用户态栈)——实测 SM-G986B(Exynos/Android13) system(内核)
+          //   栈静默丢包：tun 能建、fakeip DNS 能答(本地终结不经转发)、全部出站 TCP 超时，
+          //   而 App 被 addDisallowedApplication 排除出 tun 无法向隧道注入探测包
+          //   (TunnelProbe 走本地 SOCKS，只测 outbound 不测 tun 数据面→必然漏判)，
+          //   自动回退探测不可行 → 只能默认可靠栈。MS_FORCE_SYSTEM=true 可回 system。
+          //   Windows 维持 system——gVisor 在 Windows 上 TCP 吞吐很差(大流量跑不动)。
+          //   Apple(iOS/macOS)扩展里仍用 gVisor(系统栈在 NE 下不可用)。
+          //   redroid/模拟器(forceGvisor)：system 栈在容器网络命名空间里建不了接口。
           'stack': forceGvisor
               ? 'gvisor'
-              : ((Platform.isAndroid || Platform.isWindows) ? 'system' : 'gvisor'),
+              : ((Platform.isAndroid && _forceSystemStack) || Platform.isWindows)
+                  ? 'system'
+                  : 'gvisor',
           // 分应用：白名单只放这些 App 进隧道；黑名单让这些 App 绕过。
           // 【仅智能模式生效】全局模式(smart=false)忽略名单，所有 App 都进隧道→全代理。
           if (smart && includePackages != null && includePackages.isNotEmpty)
