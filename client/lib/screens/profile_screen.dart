@@ -36,7 +36,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final vpn   = context.watch<VpnProvider>();
     final user  = Supabase.instance.client.auth.currentUser;
     final email = user?.email ?? '—';
-    final isPaid = auth.dailyQuotaBytes == null;
+    final isPaid = auth.isPaid;
 
     // 未登录：显示登录引导（#7，登录是可选的，从这里发起）
     if (!auth.isLoggedIn) {

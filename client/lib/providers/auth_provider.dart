@@ -94,6 +94,18 @@ class AuthProvider extends ChangeNotifier {
   double? get usageRatio     => _configs.isNotEmpty ? _configs.first.usageRatio       : null;
   bool get isLoggedIn => _supabase.auth.currentSession != null;
 
+  /// 会员判定：优先用服务端下发的 is_paid；老版本服务端未下发时回退到
+  /// 「拿到配置且无每日额度」的推断。_configs 为空且无服务端明示时必须
+  /// 按免费处理，否则任何配置获取失败都会把免费用户误显示为会员。
+  bool get isPaid {
+    if (!isLoggedIn) return false;
+    final serverPaid = ApiService.instance.lastIsPaid;
+    if (_configs.isEmpty) return serverPaid == true;
+    if (serverPaid != null) return serverPaid;
+    return _configs.first.dailyQuotaBytes == null &&
+        _configs.first.dailyQuotaSeconds == null;
+  }
+
   AuthProvider() {
     _supabase.auth.onAuthStateChange.listen((data) {
       if (data.session != null) {
@@ -296,11 +308,12 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  // 付费会员 = 没有每日时长/流量额度。缓存供启动时（auth 未就绪前）判断。
+  // 付费会员 = 服务端 is_paid，或无每日时长/流量额度。缓存供启动时（auth 未就绪前）判断。
   Future<void> _persistMemberFlag() async {
-    final paid = _configs.isNotEmpty &&
-        _configs.first.dailyQuotaSeconds == null &&
-        _configs.first.dailyQuotaBytes == null;
+    final paid = ApiService.instance.lastIsPaid ??
+        (_configs.isNotEmpty &&
+            _configs.first.dailyQuotaSeconds == null &&
+            _configs.first.dailyQuotaBytes == null);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('is_member', paid);
     // 运行时立即生效：会员 → 关停并丢弃所有广告（修复会员偶尔仍看到开屏，#3）。

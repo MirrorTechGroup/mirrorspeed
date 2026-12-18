@@ -189,6 +189,7 @@ class ApiService {
     if (body.containsKey('free_sub')) {
       await FreeNodeService.cacheRemoteConfig(body['free_sub']);
     }
+    lastIsPaid = body['is_paid'] as bool?;
     final devices = body['devices'] as List;
     final parsed  = devices.map((d) => DeviceInfo.fromJson(d as Map<String, dynamic>)).toList();
     // 仅缓存「有设备配置」的成功响应；空列表不覆盖旧缓存（避免误清空可用节点）。
@@ -202,6 +203,10 @@ class ApiService {
     return parsed;
   }
 
+  /// 最近一次 configs 响应里服务端明示的会员状态（null = 老版本服务端未下发）。
+  /// fetchConfigs / loadCachedConfigs 都会更新——冷启动读缓存时同样可用。
+  bool? lastIsPaid;
+
   /// 读取上次成功拉取的优质节点配置缓存（冷启动/网络不可用时使用）。
   /// 解析失败或无缓存时返回空列表，调用方据此回退到正常刷新流程。
   Future<List<DeviceInfo>> loadCachedConfigs() async {
@@ -209,6 +214,7 @@ class ApiService {
       final raw = await _secure.read(key: _kConfigCacheKey);
       if (raw == null || raw.isEmpty) return [];
       final body    = jsonDecode(raw) as Map<String, dynamic>;
+      lastIsPaid    = body['is_paid'] as bool?;
       final devices = body['devices'] as List;
       return devices
           .map((d) => DeviceInfo.fromJson(d as Map<String, dynamic>))
@@ -240,6 +246,7 @@ class ApiService {
 
   /// 登出时清除优质配置缓存（不保留上一账号的节点/私钥）。
   Future<void> clearCachedConfigs() async {
+    lastIsPaid = null;
     try {
       await _secure.delete(key: _kConfigCacheKey);
     } catch (_) {/* ignore */}

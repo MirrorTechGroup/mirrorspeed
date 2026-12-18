@@ -106,10 +106,16 @@ class SingboxWindowsRunner {
       // -D 指定工作目录（缓存/geo 资源），--disable-color 便于解析日志。
       // ENABLE_DEPRECATED_LEGACY_DNS_SERVERS：sing-box 1.12+ 把旧版 DNS 服务器格式
       // 标为 FATAL，缺此变量 sing-box.exe 解析配置即退出。
+      // ENABLE_DEPRECATED_LEGACY_DNS_FAKEIP_OPTIONS：fakeip 开关走旧格式
+      // (address:'fakeip' + dns.fakeip 块)，1.13 起是【另一个】独立 FATAL 开关，
+      // 不设的话一开 fakeip 整个核心起不来（所有节点都连不上）。
       _proc = await Process.start(
         exe,
         ['run', '-c', cfgPath, '-D', support.path, '--disable-color'],
-        environment: {'ENABLE_DEPRECATED_LEGACY_DNS_SERVERS': 'true'},
+        environment: {
+          'ENABLE_DEPRECATED_LEGACY_DNS_SERVERS': 'true',
+          'ENABLE_DEPRECATED_LEGACY_DNS_FAKEIP_OPTIONS': 'true',
+        },
         mode: ProcessStartMode.normal,
       );
 

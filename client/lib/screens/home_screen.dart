@@ -100,7 +100,7 @@ class HomeScreen extends StatelessWidget {
     }
 
     // 会员判定与免费试用状态。
-    final isPaid = auth.isLoggedIn && auth.dailyQuotaBytes == null && auth.dailyQuotaSeconds == null;
+    final isPaid = auth.isPaid;
     final usedUp = vpn.quotaExceeded && !vpn.isConnected;
 
     // 当前节点卡数据。

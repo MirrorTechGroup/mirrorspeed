@@ -144,7 +144,7 @@ export async function GET(req: NextRequest) {
   const { data: devicesRaw } = await devQuery
   const devices = (devicesRaw ?? []) as Array<{ id: string; device_label: string }>
   if (!devices.length) {
-    return NextResponse.json({ devices: [], force_proxy_domains: forceProxyDomains, free_sub: freeSub, _debug: 'no_devices' })
+    return NextResponse.json({ devices: [], force_proxy_domains: forceProxyDomains, free_sub: freeSub, is_paid: isPaidUser, _debug: 'no_devices' })
   }
 
   // ── 各设备今日用量 / 挂起状态（用于客户端配额提示）──────────
@@ -337,5 +337,5 @@ export async function GET(req: NextRequest) {
 
   const totalServers = result.reduce((s, d) => s + d.servers.length, 0)
   console.log(`[mobile/configs] user=${user.id} devices=${result.length} servers=${totalServers} paid=${isPaidUser} (on-demand)`)
-  return NextResponse.json({ devices: result, force_proxy_domains: forceProxyDomains, free_sub: freeSub })
+  return NextResponse.json({ devices: result, force_proxy_domains: forceProxyDomains, free_sub: freeSub, is_paid: isPaidUser })
 }
