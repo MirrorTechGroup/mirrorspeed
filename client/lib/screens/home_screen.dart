@@ -189,31 +189,23 @@ class HomeScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 12),
 
-                    // 三栏数据：延迟 / 下载 / 上传
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 18),
-                      child: _StatsRow(
-                        pingMs: showShared ? _sharedPing(shared)
-                            : (vpn.isConnected ? (vpn.connectedPingMs ?? server?.displayLatencyMs) : server?.displayLatencyMs),
-                        // 速率：优质节点读引擎计数；免费节点在原生实现了计量的平台(iOS/macOS
-                        // 读 utun 接口字节)也显示，未实现的平台(安卓/Windows)保持「—」。
-                        downStr: showShared
-                            ? (shared.speedAvailable ? shared.downloadSpeedStr : '—')
-                            : (vpn.isConnected ? vpn.downloadSpeedStr : '—'),
-                        upStr: showShared
-                            ? (shared.speedAvailable ? shared.uploadSpeedStr : '—')
-                            : (vpn.isConnected ? vpn.uploadSpeedStr : '—'),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // 实时流量卡（下载/上传速率 + 今日已用 + 火花线），优质/免费统一读引擎计量
+                    // 三栏数据：延迟 / 下载 / 上传；连接后由实时流量卡顶替
+                    // （下载/上传速率 + 今日已用 + 火花线，优质/免费统一读引擎计量）。
                     if (connected)
                       const Padding(
                         padding: EdgeInsets.symmetric(horizontal: 18),
                         child: TrafficCard(),
+                      )
+                    else
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        child: _StatsRow(
+                          pingMs: showShared ? _sharedPing(shared) : server?.displayLatencyMs,
+                          downStr: '—',
+                          upStr: '—',
+                        ),
                       ),
-                    if (connected) const SizedBox(height: 12),
+                    const SizedBox(height: 12),
 
                     if (Brand.showSmartRouting)
                       Padding(
