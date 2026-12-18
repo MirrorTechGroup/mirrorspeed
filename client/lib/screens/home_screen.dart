@@ -189,22 +189,12 @@ class HomeScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 12),
 
-                    // 三栏数据：延迟 / 下载 / 上传；连接后由实时流量卡顶替
-                    // （下载/上传速率 + 今日已用 + 火花线，优质/免费统一读引擎计量）。
-                    if (connected)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 18),
-                        child: TrafficCard(),
-                      )
-                    else
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 18),
-                        child: _StatsRow(
-                          pingMs: showShared ? _sharedPing(shared) : server?.displayLatencyMs,
-                          downStr: '—',
-                          upStr: '—',
-                        ),
-                      ),
+                    // 实时流量卡常驻：连接后下载/上传速率 + 今日已用 + 火花线；
+                    // 未连接速率自然为 0、曲线平线。优质/免费统一读引擎计量。
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 18),
+                      child: TrafficCard(),
+                    ),
                     const SizedBox(height: 12),
 
                     if (Brand.showSmartRouting)
@@ -684,45 +674,6 @@ class _CurrentNodeCard extends StatelessWidget {
           Icon(Icons.chevron_right_rounded, color: ms.textMuted, size: 18),
         ]),
       ),
-    );
-  }
-}
-
-// ── 三栏数据（.st3：延迟 / 下载 / 上传，分隔竖线）──────────────────────────
-class _StatsRow extends StatelessWidget {
-  final int? pingMs;
-  final String upStr, downStr;
-  const _StatsRow({this.pingMs, required this.upStr, required this.downStr});
-  @override
-  Widget build(BuildContext context) {
-    final ms = context.ms;
-    Widget item(String label, String value, String unit) => Expanded(child: Column(children: [
-      Text(label, style: TextStyle(fontSize: 11, color: ms.textSecondary)),
-      const SizedBox(height: 5),
-      RichText(text: TextSpan(children: [
-        TextSpan(text: value, style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700,
-          letterSpacing: -0.5, color: ms.textPrimary, fontFamily: 'monospace')),
-        TextSpan(text: ' $unit', style: TextStyle(fontSize: 10.5,
-          fontWeight: FontWeight.w600, color: ms.textSecondary)),
-      ])),
-    ]));
-    final div = Container(width: 1, height: 30, color: ms.divider);
-    // 解析 "288 KB/s" → value + unit。
-    List<String> sp(String s) {
-      final i = s.indexOf(' ');
-      return i < 0 ? [s, ''] : [s.substring(0, i), s.substring(i + 1)];
-    }
-    final up = sp(upStr), down = sp(downStr);
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 14),
-      decoration: ms.cardDeco(r: 22),
-      child: Row(children: [
-        item(tr('延迟', 'Ping'), pingMs != null ? '$pingMs' : '--', 'ms'),
-        div,
-        item(tr('下载', 'Download'), down[0], down[1]),
-        div,
-        item(tr('上传', 'Upload'), up[0], up[1]),
-      ]),
     );
   }
 }
