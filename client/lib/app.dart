@@ -20,8 +20,7 @@ import 'services/ad_service.dart';
 import 'services/iap_service.dart';
 import 'services/free_node_service.dart';
 import 'services/desktop_tray.dart';
-import 'services/iap_service.dart';
-import 'services/free_node_service.dart';
+import 'widgets/desktop_titlebar.dart';
 
 /// 全局 ScaffoldMessenger：用于在导航切换后仍能可靠弹出提示（如免费节点
 /// 「连上但不通外网」），不依赖某个已卸载页面的 context。
@@ -213,7 +212,11 @@ class _MirrorSpeedAppState extends State<MirrorSpeedApp>
           // const 子组件不会重建，出现「切一半」。key 变化即全量重刷配色/文案。
           builder: (context, child) => KeyedSubtree(
             key: ValueKey('${theme.mode}_${Brand.isZh}'),
-            child: child ?? const SizedBox.shrink()),
+            // Windows 无边框窗口：顶部叠自绘标题栏（其它平台 shrink 不占位）。
+            child: Column(children: [
+              const DesktopTitleBar(),
+              Expanded(child: child ?? const SizedBox.shrink()),
+            ])),
           );
         },
       ),

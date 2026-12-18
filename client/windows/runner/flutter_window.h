@@ -3,6 +3,8 @@
 
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
 
 #include <memory>
 
@@ -32,6 +34,10 @@ class FlutterWindow : public Win32Window {
 
   // 托盘菜单控制器（macOS TrayController.swift 的 Windows 对位）。
   std::unique_ptr<TrayController> tray_;
+
+  // 无边框窗口操作通道（Dart 自绘标题栏：拖拽 / 最小化 / 关闭）。
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      win_channel_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

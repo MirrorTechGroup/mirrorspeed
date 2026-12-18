@@ -51,6 +51,9 @@ class _VipScreenState extends State<VipScreen> {
   /// 本平台是否有 App Store 内购（iOS + macOS）。
   final bool _appStore = IapService.supported;
 
+  /// Windows 无内购通道（_iapTab 是"敬请期待"死页），隐藏切换器只留官网购买。
+  final bool _hideIapTab = !kIsWeb && Platform.isWindows;
+
   /// Apple 端是否展示「官网购买」入口。
   ///
   /// 仅在「中文界面」或「出口 IP 在中国境内」时展示 —— 国内用户常无法使用 App Store
@@ -195,7 +198,8 @@ class _VipScreenState extends State<VipScreen> {
             _benefits(),
             const SizedBox(height: 14),
             // Apple 端且不展示官网入口时：只有 App Store 内购，无需切换器。
-            if (_appStore && !_showWebBuy) ..._appStoreTab() else ...[
+            if (_hideIapTab) ..._webTab()
+            else if (_appStore && !_showWebBuy) ..._appStoreTab() else ...[
               _tabSwitcher(),
               const SizedBox(height: 16),
               // Apple 的「应用内购」栏用真实 App Store 商品价；其它平台用官网价 ×1.2。
@@ -252,7 +256,7 @@ class _VipScreenState extends State<VipScreen> {
               style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, height: 1.2, color: Colors.white)),
           ),
           const SizedBox(height: 4),
-          Text(tr('优质节点不限时 · 无广告 · 4 台设备', 'Unlimited premium · ad-free · 4 devices'),
+          Text(tr('优质节点不限时 · 无广告 · 8 台设备', 'Unlimited premium · ad-free · 8 devices'),
             style: const TextStyle(fontSize: 12, color: Color(0xFFBCA77E))),
         ]),
       ),
@@ -264,7 +268,7 @@ class _VipScreenState extends State<VipScreen> {
     final items = [
       (Icons.block_rounded,              tr('无广告', 'No ads')),
       (Icons.all_inclusive_rounded,      tr('不限时长', 'Unlimited')),
-      (Icons.devices_rounded,            tr('4 台设备', '4 devices')),
+      (Icons.devices_rounded,            tr('8 台设备', '8 devices')),
       (Icons.rocket_launch_rounded,      tr('全部节点', 'All nodes')),
     ];
     return Row(children: [

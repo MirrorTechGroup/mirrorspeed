@@ -48,7 +48,7 @@ static void RegisterUrlSchemes() {
 // the URL to the already-running window via WM_COPYDATA and exit.
 static const wchar_t* kMutexName   = L"MirrorSpeedVPN_SingleInstance";
 static const wchar_t* kWindowClass = L"FLUTTER_RUNNER_WIN32_WINDOW";
-static const wchar_t* kWindowTitle = L"mirrorspeed_vpn";
+static const wchar_t* kWindowTitle = L"MirrorSpeed VPN";
 
 // APPLINK_MSG_ID must match the value in app_links_plugin.h: (WM_USER + 2)
 static const ULONG_PTR kAppLinkMsgId = WM_USER + 2;
@@ -123,7 +123,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // Phone-style portrait window (the VPN UI is a single column; a wide
   // window looks empty).
   Win32Window::Size size(420, 860);
-  if (!window.Create(L"mirrorspeed_vpn", origin, size)) {
+  if (!window.Create(L"MirrorSpeed VPN", origin, size)) {
     if (mutex) CloseHandle(mutex);
     return EXIT_FAILURE;
   }

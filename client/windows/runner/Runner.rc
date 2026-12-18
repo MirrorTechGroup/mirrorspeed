@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.mirrorspeed" "\0"
-            VALUE "FileDescription", "mirrorspeed_vpn" "\0"
+            VALUE "FileDescription", "MirrorSpeed VPN" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "mirrorspeed_vpn" "\0"
+            VALUE "InternalName", "MirrorSpeed VPN" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.mirrorspeed. All rights reserved." "\0"
             VALUE "OriginalFilename", "mirrorspeed_vpn.exe" "\0"
-            VALUE "ProductName", "mirrorspeed_vpn" "\0"
+            VALUE "ProductName", "MirrorSpeed VPN" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

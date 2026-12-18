@@ -319,19 +319,35 @@ class VpnProvider extends ChangeNotifier {
     } catch (_) {}
   }
 
-  /// 仅在「冷启动采纳了正在运行的隧道」时，把 activeServer 绑回上次的【真实】节点。
+  /// 冷启动把「当前节点」绑到合理默认：
+  /// - 已连接（采纳运行中隧道）：绑回上次连接的真实节点；
+  /// - 未连接：有 last_server_id 显示上次节点，首启无记录则显示 pickAutoServer
+  ///   综合评分最高的节点（与主页/列表的「当前节点」展示同源）。
   /// 关键：绝不绑定 display-only 的公开节点（否则主页连接按钮会一直把它当展示节点
-  /// 而跳登录、点不动）；未连接时不绑（让主页用 displayServers.first 即可）。
+  /// 而跳登录、点不动）。
   Future<void> bindActiveServer(List<ServerConfig> servers) async {
-    if (!isConnected) return;
-    if (_activeServer != null && !_activeServer!.isDisplayOnly) return;
     final real = servers.where((s) => !s.isDisplayOnly).toList();
     if (real.isEmpty) return;
-    final prefs = await SharedPreferences.getInstance();
-    final id = prefs.getString('last_server_id');
-    _activeServer = real.firstWhere((s) => s.id == id, orElse: () => real.first);
-    _lastServer   = _activeServer;
-    notifyListeners();
+    if (isConnected) {
+      if (_activeServer != null && !_activeServer!.isDisplayOnly) return;
+      final prefs = await SharedPreferences.getInstance();
+      final id = prefs.getString('last_server_id');
+      _activeServer = real.firstWhere((s) => s.id == id, orElse: () => real.first);
+      _lastServer   = _activeServer;
+      notifyListeners();
+      return;
+    }
+    // 未连接：会话中已选过(last_server 有值)不覆盖；否则按 last_server_id → 智能评分兜底。
+    if (_lastServer == null) {
+      final prefs = await SharedPreferences.getInstance();
+      final id = prefs.getString('last_server_id');
+      ServerConfig? hit;
+      if (id != null) {
+        for (final s in real) { if (s.id == id) { hit = s; break; } }
+      }
+      _lastServer = hit ?? pickAutoServer(real) ?? real.first;
+      notifyListeners();
+    }
   }
 
   // ── 切换路由模式 ─────────────────────────────────────────
@@ -897,6 +913,7 @@ class VpnProvider extends ChangeNotifier {
 
   void _stopTimer() {
     _timer?.cancel();
+    _timer = null;   // 仅 cancel 不置空：再连时 _startUsagePolling 的 null 判定永假，计时停在 00:00
     _elapsedSecs = null;
   }
 

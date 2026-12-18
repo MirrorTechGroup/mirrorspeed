@@ -165,8 +165,12 @@ class HomeScreen extends StatelessWidget {
                       connected: connected,
                       connecting: connecting,
                       disconnecting: disconnecting,
-                      // 已连接副标：优质=当前连接模式(快速/强力/暴力)，免费=计时。
-                      elapsed: showShared ? vpn.elapsedFormatted : vpn.modeLabel,
+                      // 已连接副标：优质=连接模式·计时(快速 · 00:12)，免费=计时。
+                      elapsed: showShared
+                          ? vpn.elapsedFormatted
+                          : connected
+                              ? '${vpn.modeLabel} · ${vpn.elapsedFormatted}'
+                              : vpn.modeLabel,
                       onTap: (connecting || disconnecting) ? null : onConnect,
                     ),
 
@@ -374,8 +378,8 @@ class _HeroOrbState extends State<_HeroOrb> with TickerProviderStateMixin {
     final ms = context.ms;
     final active = widget.connected;
     final busy = widget.connecting || widget.disconnecting;
-    // 装饰动画仅移动端开：桌面（macOS/Windows）低配机上实测烧 60~78% CPU。
-    final canAnimate = !kIsWeb && !(Platform.isMacOS || Platform.isWindows);
+    // 装饰动画仅低配 macOS 关：macOS 实测烧 60~78% CPU；Windows 放开。
+    final canAnimate = !kIsWeb && !Platform.isMacOS;
     final spin = canAnimate && widget.connecting;              // 流光环 2.4s
     final orbit = canAnimate && active;                        // 虚线环 + 轨道光点
     _syncAnim(spin: spin, orbit: orbit);

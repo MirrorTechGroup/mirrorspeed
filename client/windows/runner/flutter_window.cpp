@@ -77,10 +77,38 @@ bool FlutterWindow::OnCreate() {
   tray_ = std::make_unique<TrayController>(
       flutter_controller_->engine()->messenger(), GetHandle());
 
+  // 无边框窗口操作通道：Dart 自绘标题栏通过它做拖拽 / 最小化 / 关闭。
+  win_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "mirrorspeed/window",
+          &flutter::StandardMethodCodec::GetInstance());
+  win_channel_->SetMethodCallHandler(
+      [hwnd = GetHandle()](
+          const flutter::MethodCall<flutter::EncodableValue>& call,
+          std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+              result) {
+        if (call.method_name() == "start_drag") {
+          // 等价于按住原生标题栏：进入系统移动循环（跟随鼠标、支持 Aero 贴边）。
+          ReleaseCapture();
+          SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+          result->Success();
+        } else if (call.method_name() == "minimize") {
+          ShowWindow(hwnd, SW_MINIMIZE);
+          result->Success();
+        } else if (call.method_name() == "close") {
+          // 走 WM_CLOSE → 本类的隐藏到托盘逻辑（与原生右上角 X 一致）。
+          PostMessageW(hwnd, WM_CLOSE, 0, 0);
+          result->Success();
+        } else {
+          result->NotImplemented();
+        }
+      });
+
   return true;
 }
 
 void FlutterWindow::OnDestroy() {
+  win_channel_ = nullptr;       // 先拆通道（引擎还在），再销毁引擎
   tray_ = nullptr;              // 先拆通道（引擎还在），再销毁引擎
   RemoveTrayIcon(GetHandle());  // 真正退出时移除托盘图标
 
@@ -106,6 +134,12 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_NCCALCSIZE:
+      // 无边框窗口：客户区铺满整个窗口（去掉标题栏/边框绘制），
+      // 同时保留 DWM 的圆角、阴影与最小化动画。
+      if (wparam) return 0;
+      break;
+
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;
