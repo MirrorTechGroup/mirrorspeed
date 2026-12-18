@@ -134,10 +134,9 @@ bool Win32Window::Create(const std::wstring& title,
   UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
   double scale_factor = dpi / 96.0;
 
-  // 固定手机尺寸窗口：去掉 WS_THICKFRAME(禁拉伸) + WS_MAXIMIZEBOX(禁最大化)，
-  // 保留标题栏/系统菜单/最小化/关闭。
-  const DWORD kFixedStyle =
-      WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+  // 固定手机尺寸无边框窗口：无 WS_CAPTION(自绘标题栏)、无 WS_THICKFRAME/
+  // WS_MAXIMIZEBOX(禁拉伸最大化)；WS_SYSMENU 保留任务栏右键系统菜单。
+  const DWORD kFixedStyle = WS_OVERLAPPED | WS_SYSMENU | WS_MINIMIZEBOX;
   HWND window = CreateWindow(
       window_class, title.c_str(), kFixedStyle,
       Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
@@ -147,6 +146,14 @@ bool Win32Window::Create(const std::wstring& title,
   if (!window) {
     return false;
   }
+
+  // 无标题栏窗口默认无阴影/直角：外延 1px 玻璃框拿回 DWM 阴影，
+  // Win11 显式请求圆角（Win10 忽略该属性，无副作用）。
+  MARGINS margins = {1, 1, 1, 1};
+  DwmExtendFrameIntoClientArea(window, &margins);
+  constexpr DWORD kDwmwaCornerPreference = 33;  // DWMWA_WINDOW_CORNER_PREFERENCE
+  DWORD round = 2;                              // DWMWCP_ROUND
+  DwmSetWindowAttribute(window, kDwmwaCornerPreference, &round, sizeof(round));
 
   UpdateTheme(window);
 

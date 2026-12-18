@@ -67,6 +67,8 @@ class _MirrorSpeedAppState extends State<MirrorSpeedApp>
     // 桌面托盘（macOS 菜单栏 / Windows 通知区）：状态与节点列表推给原生菜单，
     // 移动端此调用为空操作。
     DesktopTray.instance.attach(auth: _auth, vpn: _vpn, shared: _shared);
+    // 语言切换也要同步托盘菜单语言（TrayController 只在 update 时读 'zh'）。
+    _locale.addListener(DesktopTray.instance.sync);
     // 连上任一隧道（Google 此刻可达）→ 立即预热广告到 SDK 本地缓存，并在连通期间
     // 每 50 分钟刷新一次（激励广告缓存有效期约 1 小时），保证用户随时有有效广告可看。
     // 国内直连 AdMob 被墙，若等到用户点「看广告」才加载多半拉不到。边沿触发：连通

@@ -57,6 +57,8 @@ int GetInt(const flutter::EncodableMap& m, const char* k, int dflt) {
 
 TrayController::TrayController(flutter::BinaryMessenger* messenger, HWND hwnd)
     : hwnd_(hwnd) {
+  // 默认跟随 OS UI 语言；Dart 侧每次 update 推送 'zh'（App 内语言设置），
+  // 以 App 内设置为准——用户改语言后托盘菜单同步切换。
   zh_ = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE;
   channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       messenger, "mirrorspeed/tray",
@@ -82,6 +84,7 @@ TrayController::~TrayController() {
 }
 
 void TrayController::OnUpdate(const flutter::EncodableMap& args) {
+  zh_ = GetBool(args, "zh", zh_);
   status_ = GetStr(args, "status");
   if (status_.empty()) status_ = "disconnected";
   kind_ = GetStr(args, "kind");

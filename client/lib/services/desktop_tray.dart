@@ -1,6 +1,7 @@
 import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show kIsWeb, debugPrint;
 import 'package:flutter/services.dart';
+import '../brand.dart';
 import '../models/free_node.dart';
 import '../models/server_config.dart';
 import '../providers/auth_provider.dart';
@@ -82,6 +83,8 @@ class DesktopTray {
               };
 
     final payload = <String, dynamic>{
+      // App 内语言设置 → 原生托盘菜单语言跟随（原生默认 OS 语言，App 内切换覆盖）。
+      'zh': Brand.isZh,
       'status': status,
       // 当前生效的是哪条隧道：premium / free / none（菜单按此打勾、换图标）
       'kind': sharedOn || sharedBusy
