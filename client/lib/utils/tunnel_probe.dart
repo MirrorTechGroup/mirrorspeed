@@ -6,10 +6,17 @@
 // 带随机密码认证，防本机其它 App 蹭代理。
 //
 // 实现注意：dart:io Socket 是单订阅流，全程只允许一个 listen——所有读操作
-// 通过共享缓冲 [buf] 轮询取数，不能在任何中间步骤用 await for / 二次 listen。
+// 通过共享缓冲轮询取数，不能在任何中间步骤用 await for / 二次 listen。
+//
+// 失败语义分两档（关键，防误杀健康隧道）：
+//   channel 不可用（连不上 19090 / greeting·auth 被拒）→ alive() 返回 null，
+//       调用方退回直连探测（旧行为），绝不判死；
+//   上游失败（CONNECT 被拒 / HTTP 超时）→ alive() 返回 false，隧道数据面真死。
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
+
+import 'package:flutter/foundation.dart' show debugPrint;
 
 class TunnelProbe {
   static const String host = '127.0.0.1';
@@ -28,14 +35,22 @@ class TunnelProbe {
   static int _lastRttMs = 0;
   static int get lastRttMs => _lastRttMs;
 
-  /// 探测隧道数据面：SOCKS5 CONNECT + GET gstatic 204，返回是否通畅。
-  static Future<bool> alive({Duration timeout = const Duration(seconds: 5)}) async {
+  /// 最近一次失败的阶段（诊断用）：sock/greeting/auth/conn_reply/conn_refused/http。
+  static String? lastFailStep;
+
+  /// 探测隧道数据面：SOCKS5 → GET gstatic 204。
+  ///   true  = 通；false = 隧道数据面死；null = 探测通道不可用（回退直连语义）。
+  static Future<bool?> alive({Duration timeout = const Duration(seconds: 5)}) async {
+    lastFailStep = null;
     final r = await httpGet('http://connectivitycheck.gstatic.com/generate_204',
         timeout: timeout);
-    return r != null && r.$1 < 400;
+    if (r != null) return r.$1 < 400;
+    const channelSteps = {'sock', 'greeting', 'auth'};
+    if (channelSteps.contains(lastFailStep)) return null;
+    return false;
   }
 
-  /// 经隧道 GET 一个 URL。返回 (statusCode, body)；任何一步失败返回 null。
+  /// 经隧道 GET 一个 URL。返回 (statusCode, body)；失败返回 null（原因在 lastFailStep）。
   /// RTT(SOCKS 握手起算)记录在 [lastRttMs]。https 目标在 SOCKS CONNECT 通道内
   /// 再套 SecureSocket（若平台不允许包裹已读过的 socket 则返回 null，调用方兜底）。
   static Future<(int, String)?> httpGet(String url,
@@ -46,11 +61,13 @@ class TunnelProbe {
     final isTls = u.scheme == 'https';
     final targetPort = u.hasPort ? u.port : (isTls ? 443 : 80);
     final sw = Stopwatch()..start();
+    String? failStep;                    // 成功返回前置 null；否则=失败阶段
 
     Socket? sock;
     Socket? chan;                  // 最终发 HTTP 的通道（http 时 == sock）
     StreamSubscription<List<int>>? sub;
     try {
+      failStep = 'sock';
       final s = await Socket.connect(host, port, timeout: timeout);
       sock = s;
       final buf = <int>[];
@@ -76,26 +93,32 @@ class TunnelProbe {
 
       Future<void> send(List<int> b) async { s.add(b); await s.flush(); }
 
-      // ── 1) greeting: 只报 0x02(用户名密码)方法 ──
-      await send([0x05, 0x01, 0x02]);
+      // ── 1) greeting: 同时报 0x00(免认证)+0x02(用户密码)，兼容两种服务端配置 ──
+      failStep = 'greeting';
+      await send([0x05, 0x02, 0x00, 0x02]);
       if (await wait(2) < 2) return null;
       final g = take(2);
-      if (g[0] != 0x05 || g[1] != 0x02) return null;
-
-      // ── 2) RFC1929 认证 ──
-      final u8 = user.codeUnits, p8 = pass.codeUnits;
-      await send([0x01, u8.length, ...u8, p8.length, ...p8]);
-      if (await wait(2) < 2) return null;
-      if (take(2)[1] != 0x00) return null;
+      if (g[0] != 0x05 || g[1] == 0xFF) return null;
+      if (g[1] == 0x02) {
+        // ── 2) RFC1929 认证 ──
+        failStep = 'auth';
+        final u8 = user.codeUnits, p8 = pass.codeUnits;
+        await send([0x01, u8.length, ...u8, p8.length, ...p8]);
+        if (await wait(2) < 2) return null;
+        if (take(2)[1] != 0x00) return null;
+      }
 
       // ── 3) CONNECT host:port（域名式 0x03）──
+      failStep = 'conn_reply';
       final h = u.host.codeUnits;
       await send([0x05, 0x01, 0x00, 0x03, h.length, ...h,
                   targetPort >> 8, targetPort & 0xFF]);
       if (await wait(4) < 4) return null;
       final head = take(4);
+      failStep = 'conn_refused';
       if (head[1] != 0x00) return null;          // REP != success
       // 按 ATYP 跳过 BND.ADDR+BND.PORT：1=IPv4(6) 3=域名(1+len+2) 4=IPv6(18)
+      failStep = 'conn_reply';
       int skip;
       if (head[3] == 0x01)      skip = 6;
       else if (head[3] == 0x04) skip = 18;
@@ -107,6 +130,7 @@ class TunnelProbe {
       take(skip);
 
       // ── 4) 通道已建；https 在其上再握手 TLS ──
+      failStep = 'http';
       if (isTls) {
         await sub.cancel();                    // 交出 socket 所有权
         sub = null;
@@ -138,12 +162,17 @@ class TunnelProbe {
       final code = int.parse(m.group(1)!);
       final he = _headerEnd(buf);
       final body = he >= 0 ? resp.substring(he.clamp(0, resp.length)) : '';
+      failStep = null;
       return (code, body);
     } catch (_) {
       return null;
     } finally {
+      lastFailStep = failStep;
       sw.stop();
       _lastRttMs = sw.elapsedMilliseconds;
+      if (lastFailStep != null) {
+        debugPrint('[TunnelProbe] fail at $lastFailStep url=$url');
+      }
       try { await sub?.cancel(); } catch (_) {}
       try { chan?.destroy(); } catch (_) {}
       if (chan != sock) { try { sock?.destroy(); } catch (_) {} }

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/services.dart'; // PlatformException + rootBundle
+import 'package:http/http.dart' as http;
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../brand.dart';
@@ -889,8 +890,19 @@ class VpnProvider extends ChangeNotifier {
   /// 必须走「隧道内」探测——App 自身已被排除出 tun，普通 http.get 走直连，
   /// 即使数据面死了也会返回 true（僵尸隧道探不出来）。改经 sing-box 本地
   /// mixed inbound(SOCKS5) 转发，流量真正穿过数据面。
+  /// 探测通道本身不可用（inbound 未起/握手被拒）时返回 null→退回直连探测：
+  /// 宁可用旧语义漏判，也不让探测器 bug 误杀健康隧道。
   Future<bool> _probeConnectivity({Duration timeout = const Duration(seconds: 5)}) async {
-    return TunnelProbe.alive(timeout: timeout);
+    final t = await TunnelProbe.alive(timeout: timeout);
+    if (t != null) return t;
+    try {
+      final res = await http.get(
+        Uri.parse('https://connectivitycheck.gstatic.com/generate_204'),
+      ).timeout(timeout);
+      return res.statusCode == 204 || res.statusCode < 400;
+    } catch (_) {
+      return false;
+    }
   }
 
   // ── 连接后实时延迟（每 30s 刷新，展示用）──────────────────────────────────
@@ -921,11 +933,27 @@ class VpnProvider extends ChangeNotifier {
   Future<void> _measureConnectedPing() async {
     if (_status != VpnStatus.connected) return;
     // 经隧道探测（同 _probeConnectivity）：直连 RTT 不代表隧道体感。
+    // 探测通道不可用时退回直连测一个参考值（总比 -- 强）。
+    var ms = -1;
     final r = await TunnelProbe.httpGet(
         'http://connectivitycheck.gstatic.com/generate_204',
         timeout: const Duration(seconds: 5));
     if (r != null && r.$1 < 400) {
-      _connectedPingMs = _optimizePing(TunnelProbe.lastRttMs);
+      ms = TunnelProbe.lastRttMs;
+    } else {
+      try {
+        final sw = Stopwatch()..start();
+        final res = await http.get(
+          Uri.parse('https://connectivitycheck.gstatic.com/generate_204'),
+        ).timeout(const Duration(seconds: 5));
+        sw.stop();
+        if (res.statusCode == 204 || res.statusCode < 400) {
+          ms = sw.elapsedMilliseconds;
+        }
+      } catch (_) {}
+    }
+    if (ms >= 0) {
+      _connectedPingMs = _optimizePing(ms);
       notifyListeners();
     }
     // 单次失败保留上次值，不清零（避免偶发抖动把延迟显示成 --）
