@@ -130,7 +130,9 @@ class _ServerListScreenState extends State<ServerListScreen> {
         const SizedBox(height: 12),
       ],
       _SmartCard(
-        isActive: vpn.autoSelect && vpn.activeServer != null,
+        // 智能分配是用户的「选择」而非「连接结果」——断开状态下勾也应常亮，
+        // 否则断开时列表完全无标识（activeServer 已清空）。
+        isActive: vpn.autoSelect,
         subtitle: tr('自动选最快、最空闲的节点', 'Auto · fastest, least-busy node'),
         onTap: () async {
           if (!auth.isLoggedIn) { context.go('/login'); return; }
@@ -164,7 +166,11 @@ class _ServerListScreenState extends State<ServerListScreen> {
             sub: _loadLabel5(server.loadTier5(_overseas)),
             subColor: _loadColor5(server.loadTier5(_overseas)),
             trailing: _latencyWidget(server),
-            selected: !vpn.autoSelect && vpn.activeServer?.id == server.id,
+            // 标记语义：连接中→实际连到的节点（智能选择下也标，用户能看到实际在哪台）；
+            // 断开+手动→上次节点（与主页「当前节点」一致）。智能模式下断开时不标行——
+            // 选择归属上面的智能选择卡，避免暗示一个并不会被用到的节点。
+            selected: vpn.activeServer?.id == server.id ||
+                (!vpn.autoSelect && vpn.displayServer?.id == server.id),
             onTap: () async {
               vpn.markTap();
               if (!auth.isLoggedIn || server.isDisplayOnly) { context.go('/login'); return; }
