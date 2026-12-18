@@ -9,6 +9,7 @@ import '../vpn/singbox_config.dart';
 import '../utils/rule_set_assets.dart';
 import '../utils/dns_region.dart';
 import '../utils/net_options_store.dart';
+import '../utils/tunnel_probe.dart';
 import 'vpn_provider.dart';
 
 /// 「免费节点」的**数据/编排层**（节点清单、测速、自动换节点）。
@@ -213,8 +214,13 @@ class SharedNodeProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 出口探测：必须经隧道数据面（App 已被排除出 tun，直连 http 在国内会被墙→
+  /// 永远 false→免费连接全灭）。优先走 sing-box 本地 probe 入站；探测通道
+  /// 不可用时才退回直连（老语义，海外可用）。
   Future<bool> _probeEgress() async {
     await Future<void>.delayed(const Duration(milliseconds: 1200)); // 等路由/DNS 稳定
+    final t = await TunnelProbe.alive(timeout: const Duration(seconds: 8));
+    if (t != null) return t;
     final c = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
       final req = await c.getUrl(Uri.parse('https://www.gstatic.com/generate_204'))

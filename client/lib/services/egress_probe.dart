@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import '../utils/tunnel_probe.dart';
 
 /// 出口信息探测：连接后经隧道请求 ipwho.is，拿真实出口 IP / 地区 / 运营商，
 /// 供首页 secl 行展示（设计稿：「IP 185.97.134.21 · 西班牙 马德里 · Telefónica」）。
@@ -26,6 +27,8 @@ class EgressProbe {
 
   /// 探测出口信息。成功返回 EgressInfo，失败/超时返回 null。
   /// 5 分钟内缓存（隧道不切换节点时出口不变）。
+  /// App 已排除出 tun——优先走 sing-box 本地 probe 入站(真隧道，国内也能探)；
+  /// 不通再退回直连 ipwho.is（海外可用）。
   Future<EgressInfo?> probe({bool force = false}) async {
     if (!force) {
       final c = cached;
@@ -34,6 +37,30 @@ class EgressProbe {
     if (_inflight) return _info;
     _inflight = true;
     try {
+      // 隧道内：ip-api.com 免费档支持裸 http。
+      final tr = await TunnelProbe.httpGet(
+          'http://ip-api.com/json/?fields=status,country,regionName,city,isp,org,query',
+          timeout: const Duration(seconds: 6));
+      if (tr != null && tr.$1 == 200) {
+        final j = jsonDecode(tr.$2) as Map<String, dynamic>;
+        if (j['status'] == 'success') {
+          final ip = (j['query'] ?? '') as String;
+          if (ip.isNotEmpty) {
+            _info = EgressInfo(
+              ip: ip,
+              place: [
+                (j['city'] ?? '') as String,
+                (j['regionName'] ?? '') as String,
+                (j['country'] ?? '') as String,
+              ].firstWhere((s) => s.isNotEmpty, orElse: () => ''),
+              isp: ((j['isp'] ?? j['org']) ?? '') as String,
+            );
+            _at = DateTime.now();
+            return _info;
+          }
+        }
+      }
+      // 直连兜底
       final res = await http
           .get(Uri.parse('https://ipwho.is/'))
           .timeout(const Duration(seconds: 6));
