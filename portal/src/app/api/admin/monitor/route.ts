@@ -36,6 +36,19 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: `monitor /snapshot ${snapRes.status}` }, { status: 502 })
     }
     const snapshot = await snapRes.json()
+    // 合并各节点综合质量分：cron collect-stats 写入 vpn_servers.load_percent
+    // （加权健康分：CPU/内存/在线 + 境内扫描延迟/丢包，0–100 越大越忙），
+    // 前端按 5 档展示（与 App loadTier5 同口径）。
+    try {
+      const admin = createAdminClient()
+      const { data: loads } = await admin.from('vpn_servers').select('name, load_percent')
+      const loadByName = new Map<string, number | null>(
+        ((loads ?? []) as { name: string; load_percent: number | null }[])
+          .map(r => [r.name, r.load_percent]))
+      for (const n of (snapshot?.nodes ?? []) as { name: string; load_percent?: number | null }[]) {
+        n.load_percent = loadByName.get(n.name) ?? null
+      }
+    } catch { /* 分数缺失不阻塞快照 */ }
     let users: unknown = null
     if (withUsers) {
       const uRes = await fetch(`${base.replace(/\/$/, '')}/users`, { headers, cache: 'no-store' })

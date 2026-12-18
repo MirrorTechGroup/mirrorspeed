@@ -33,7 +33,7 @@ interface MonHost { cpu_percent?: number; mem_percent?: number; disk_percent?: n
 interface MonTier { conns?: number; ips?: number }
 interface MonByTier { free?: MonTier; paid?: MonTier; other?: MonTier }
 interface MonSingbox { available?: boolean; total_users?: number; nonms_users?: number; online_connections?: number; online_users?: number; online_ips?: number; online_by_tier?: MonByTier }
-interface MonNode { name: string; ok: boolean; age_sec: number; err?: string; host?: MonHost; singbox?: MonSingbox; user_drift?: number | null }
+interface MonNode { name: string; ok: boolean; age_sec: number; err?: string; host?: MonHost; singbox?: MonSingbox; user_drift?: number | null; load_percent?: number | null }
 interface MonSnapshot {
   generated_at: string; poll_sec: number; nodes: MonNode[]
   users?: { total_devices?: number; free?: number; paid?: number; paid_users?: number; err?: string }
@@ -171,13 +171,12 @@ export default function AdminDashboard() {
                       <th className="px-3 py-2 text-left">节点</th><th className="px-2 py-2">状态</th>
                       <th className="px-2 py-2">CPU%</th><th className="px-2 py-2">内存%</th><th className="px-2 py-2">磁盘%</th>
                       <th className="px-2 py-2">↓Mbps</th><th className="px-2 py-2">↑Mbps</th>
-                      <th className="px-2 py-2">连接</th><th className="px-2 py-2">在线IP</th><th className="px-2 py-2">在线付/免</th><th className="px-2 py-2">用户</th><th className="px-2 py-2">白嫖</th>
+                      <th className="px-2 py-2">连接</th><th className="px-2 py-2">在线IP</th><th className="px-2 py-2">在线付/免</th><th className="px-2 py-2">用户</th><th className="px-2 py-2">质量</th>
                     </tr>
                   </thead>
                   <tbody className="font-mono text-xs">
                     {mon.nodes.map(n => {
                       const h = n.host ?? {}, s = n.singbox ?? {}
-                      const nonms = s.nonms_users ?? 0
                       return (
                         <tr key={n.name} className="border-b border-white/5">
                           <td className="px-3 py-2 font-sans font-medium">{n.name}</td>
@@ -191,14 +190,14 @@ export default function AdminDashboard() {
                           <td className="px-2 py-2 text-center">{s.online_ips ?? '—'}</td>
                           <td className="px-2 py-2 text-center"><span className="text-emerald-300">{s.online_by_tier?.paid?.ips ?? 0}</span>/<span className="text-sky-300">{s.online_by_tier?.free?.ips ?? 0}</span></td>
                           <td className="px-2 py-2 text-center">{s.total_users ?? '—'}</td>
-                          <td className={`px-2 py-2 text-center ${nonms > 0 ? 'text-red-400 font-bold' : ''}`}>{s.nonms_users ?? '—'}</td>
+                          <td className="px-2 py-2 text-center"><QualityBadge v={n.load_percent} /></td>
                         </tr>
                       )
                     })}
                   </tbody>
                 </table>
               </div>
-              <p className="mt-2 text-[11px] text-app-muted">“在线付/免”按连接出站链(direct-paid/direct-free)分 tier 计在线 IP；跨节点 IP 近似去重。精确到用户名需 v2ray_api(待办)。“白嫖”=非 ms- 注入用户数，&gt;0 需排查。</p>
+              <p className="mt-2 text-[11px] text-app-muted">“在线付/免”按连接出站链(direct-paid/direct-free)分 tier 计在线 IP；跨节点 IP 近似去重。“质量”=加权健康分(0–100，越大越忙)：综合 CPU/内存/在线 + 境内延迟/丢包，与 App 忙闲 5 档同口径，cron 每 15min 回写。</p>
             </>
           )}
         </section>
@@ -384,5 +383,25 @@ function PeerTable({ peers }: { peers: Peer[] }) {
         </tbody>
       </table>
     </div>
+  )
+}
+
+// 综合质量 5 档徽标（与客户端 loadTier5 同口径：<20 空闲 / <40 较空 / <60 适中 / <80 较忙 / ≥80 繁忙）。
+function QualityBadge({ v }: { v?: number | null }) {
+  if (v == null) return <span className="text-app-muted">—</span>
+  const t = v < 20
+    ? { label: '空闲', cls: 'text-emerald-300 bg-emerald-400/10 ring-emerald-400/30' }
+    : v < 40
+    ? { label: '较空', cls: 'text-lime-300 bg-lime-400/10 ring-lime-400/30' }
+    : v < 60
+    ? { label: '适中', cls: 'text-amber-300 bg-amber-400/10 ring-amber-400/30' }
+    : v < 80
+    ? { label: '较忙', cls: 'text-orange-400 bg-orange-400/10 ring-orange-400/30' }
+    : { label: '繁忙', cls: 'text-red-400 bg-red-500/10 ring-red-500/30' }
+  return (
+    <span className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-sans font-medium ring-1 ${t.cls}`}
+      title={`综合质量分 ${v}/100`}>
+      {t.label} {v}
+    </span>
   )
 }
