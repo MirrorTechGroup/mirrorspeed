@@ -114,8 +114,61 @@ def set_peer_active(api_url: str, peer_name: str, active: bool, secret: str) -> 
         return 'error'
 
 
+# ── 综合质量分(load_percent, 0-100,越大越忙)─────────────────────────────────
+# R 资源分(权重合计1.0)：CPU .30 / 内存 .20 / 在线连接数 .20 / 带宽流量 .15 / 注册用户数 .15
+# Q 实测分：境内探针 node_health_checks 最近1h延迟/丢包/可用性(死节点=100)
+# load = 0.6*Q + 0.4*R(有探针) 或 R(无探针)——与 App 端 5 档色一致口径
+ONLINE_CAP = 150      # 在线连接软上限
+BW_CAP     = 300.0    # 带宽软上限 Mbps
+
+def _clamp(x: float) -> float:
+    return max(0.0, min(100.0, x))
+
+
+def fetch_scan_map() -> dict:
+    """读最近1h境内探针结果 → {server_id: {alive, lat, loss}}，失败返回空表。"""
+    since = datetime.fromtimestamp(
+        datetime.now(timezone.utc).timestamp() - 3600, timezone.utc).isoformat()
+    try:
+        checks = sb('GET',
+            'node_health_checks?checked_at=gte.' + urllib.parse.quote(since)
+            + '&select=server_id,alive,latency_ms,loss_pct') or []
+    except Exception:
+        return {}
+    scan = {}
+    for c in checks:
+        s = scan.setdefault(c['server_id'], {'alive': False, 'lat': None, 'loss': None})
+        if c.get('alive'):
+            s['alive'] = True
+            if c.get('latency_ms') is not None:
+                s['lat'] = c['latency_ms'] if s['lat'] is None else min(s['lat'], c['latency_ms'])
+        if c.get('loss_pct') is not None:
+            s['loss'] = c['loss_pct'] if s['loss'] is None else (s['loss'] + c['loss_pct']) / 2
+    return scan
+
+
+def quality_score(stats: dict, peers: list, snap: dict, max_peers: int, scan: dict, sid: str) -> int:
+    sbx = (snap or {}).get('singbox') or {}
+    conns = (stats.get('active_peers') or 0) + (sbx.get('online_connections') or 0)
+    # 双栈节点同一批设备会在 AWG/sing-box 各注册一份,取大者避免重复计数
+    users = max(stats.get('total_peers') or len(peers or []), sbx.get('total_users') or 0)
+    bw    = (stats.get('bw_tx_mbps') or 0) + (stats.get('bw_rx_mbps') or 0)
+    R = (0.30 * _clamp(stats.get('cpu_percent') or 0)
+       + 0.20 * _clamp(stats.get('mem_percent') or 0)
+       + 0.20 * _clamp(conns / ONLINE_CAP * 100)
+       + 0.15 * _clamp(bw / BW_CAP * 100)
+       + 0.15 * _clamp(users / max_peers * 100))
+    sc = scan.get(sid)
+    if not sc:
+        return round(_clamp(R))
+    Q = 100.0 if not sc['alive'] else _clamp(
+        0.65 * _clamp((sc['lat'] or 0) / 350 * 100)
+      + 0.35 * _clamp((sc['loss'] or 0) / 20 * 100))
+    return round(_clamp(0.6 * Q + 0.4 * R))
+
+
 # ── 1) 探测单台服务器并写回状态 ─────────────────────────────────────────────
-def sync_one(server: dict) -> dict:
+def sync_one(server: dict, scan: dict = None) -> dict:
     sid     = server['id']
     name    = server.get('name') or sid
     api_url = (server.get('api_url') or '').rstrip('/')
@@ -136,11 +189,16 @@ def sync_one(server: dict) -> dict:
             peers = api_get(f'{api_url}/peers', secret)
         except Exception:
             peers = []
+        # sing-box 在线/用户数(/node/snapshot);老节点 vpn-api 无此接口则 None
+        try:
+            snap = api_get(f'{api_url}/node/snapshot', secret)
+        except Exception:
+            snap = None
 
         latency_ms = int((datetime.now(timezone.utc) - t0).total_seconds() * 1000)
 
         max_peers = server.get('max_peers') or 200
-        load_pct  = round((stats.get('active_peers', 0) / max_peers) * 100)
+        load_pct  = quality_score(stats, peers, snap, max_peers, scan or {}, sid)
 
         # 状态判定只看真实健康度，与「控制机→节点」的地理距离无关（不用延迟判 degraded）
         status = stats.get('status', 'online')
@@ -179,11 +237,14 @@ def sync_one(server: dict) -> dict:
         except Exception:
             pass
         try:
-            sb('PATCH', f'vpn_servers?id=eq.{sid}', {
+            patch = {
                 'status':          fallback,
                 'latency_ms':      None,
                 'last_checked_at': now_iso(),
-            })
+            }
+            if fallback == 'offline':
+                patch['load_percent'] = 100  # 节点死了=质量最差档
+            sb('PATCH', f'vpn_servers?id=eq.{sid}', patch)
         except Exception:
             pass
         return {'server': name, 'ok': False, 'status': fallback, 'error': str(e)}
@@ -293,8 +354,9 @@ def main() -> None:
         print('[sync] no active servers')
         return
 
+    scan = fetch_scan_map()
     with ThreadPoolExecutor(max_workers=min(16, len(servers))) as ex:
-        results = list(ex.map(sync_one, servers))
+        results = list(ex.map(lambda s: sync_one(s, scan), servers))
 
     ok   = [r for r in results if r['ok']]
     bad  = [r for r in results if not r['ok']]
