@@ -63,6 +63,7 @@ class MsColors extends ThemeExtension<MsColors> {
       LinearGradient(colors: grad, begin: Alignment.topLeft, end: Alignment.bottomRight);
 
   bool get _isLight => bg.computeLuminance() > 0.5;
+  bool get isDark   => !_isLight;
 
   /// 柔和染色阴影（skill 规范：阴影色带环境色、永不纯灰，模糊大、扩散负值）。
   List<BoxShadow> get softShadow => _isLight

@@ -23,6 +23,13 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="VPN" />
         </service>
+        <!-- :singbox 进程的控制接收器。主进程对它的显式广播不受「后台禁止
+             startService」限制、必达——后台停隧道与主进程重启后的 stage 探活
+             都靠它（startService(ACTION_STOP) 在后台会被系统拦掉）。 -->
+        <receiver
+            android:name="com.mirrorspeed.singbox.SingboxControlReceiver"
+            android:process=":singbox"
+            android:exported="false" />
     </application>
 
 </manifest>

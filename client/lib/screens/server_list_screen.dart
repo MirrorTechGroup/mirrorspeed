@@ -23,6 +23,7 @@ class ServerListScreen extends StatefulWidget {
 class _ServerListScreenState extends State<ServerListScreen> {
   Timer? _refreshTimer;
   late String _tier;   // premium=优质 / shared=免费
+  String _freeRegion = 'all';   // 免费列表大洲筛选（与 _region 对应优质）
   bool _overseas = false;   // 用户是否确知在境外 → 忙闲分档按 ×0.8 显示
   String _region = 'all';   // 地区筛选：'all' 或大洲代码(AS/EU/NA/…)
   bool _refreshing = false; // 手动刷新按钮的旋转反馈
@@ -216,6 +217,11 @@ class _ServerListScreenState extends State<ServerListScreen> {
     for (final n in p.nodes) {
       groups.putIfAbsent(freeCountryKey(n.name), () => []).add(n);
     }
+    // 大洲筛选（与优质节点同款）：统计现有国家组覆盖的大洲，>1 才显示 chips
+    final continents = <String>{
+      for (final k in groups.keys) freeCountryContinent(k),
+    }.toList()
+      ..sort((a, b) => (kContinentOrder[a] ?? 99).compareTo(kContinentOrder[b] ?? 99));
     final keys = groups.keys.toList()
       ..sort((a, b) {
         if (a == '') return 1;
@@ -234,9 +240,17 @@ class _ServerListScreenState extends State<ServerListScreen> {
           context.read<SharedNodeProvider>().connectBest();
         },
       ),
+      if (continents.length > 1)
+        _RegionChips(
+          regions: continents,
+          labelOf: (c) => continentLabel(c, zh),
+          selected: _freeRegion,
+          onSel: (r) => setState(() => _freeRegion = r),
+        ),
     ];
 
     for (final k in keys) {
+      if (_freeRegion != 'all' && freeCountryContinent(k) != _freeRegion) continue;
       final list = groups[k]!;
       children.add(_GroupHeader(
         flag: freeCountryFlag(k).isEmpty ? '🌐' : freeCountryFlag(k),

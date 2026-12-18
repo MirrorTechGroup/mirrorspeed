@@ -42,6 +42,8 @@ class SingboxVpnService : VpnService(), PlatformInterface, CommandServerHandler 
         // 跨进程：服务(:singbox 进程)→ 插件(主进程)的状态广播。
         const val ACTION_STAGE = "com.mirrorspeed.singbox.STAGE"
         const val EXTRA_STAGE  = "stage"
+        // 控制广播（主进程 → :singbox 的 SingboxControlReceiver）：op=stop|stage。
+        const val ACTION_CTRL  = "com.mirrorspeed.singbox.CTRL"
 
         private const val CHANNEL_ID = "mirrorspeed_singbox"
         private const val NOTI_ID = 0x51B1
@@ -235,10 +237,12 @@ class SingboxVpnService : VpnService(), PlatformInterface, CommandServerHandler 
         // 分应用（黑白名单）：sing-box 把 config 的 include_package/exclude_package
         // 通过 TunOptions 传进来，由我们在这里落到 VpnService.Builder。之前漏了这段，
         // 导致免费节点的黑白名单不生效。未安装的包会抛异常，逐个 try/catch 跳过。
+        var hasAllowedList = false
         try {
             val inc = options.includePackage
             while (inc.hasNext()) {
-                try { builder.addAllowedApplication(inc.next()) } catch (_: Throwable) {}
+                try { builder.addAllowedApplication(inc.next()); hasAllowedList = true }
+                catch (_: Throwable) {}
             }
         } catch (_: Throwable) {}
         try {
@@ -247,6 +251,17 @@ class SingboxVpnService : VpnService(), PlatformInterface, CommandServerHandler 
                 try { builder.addDisallowedApplication(exc.next()) } catch (_: Throwable) {}
             }
         } catch (_: Throwable) {}
+
+        // 控制面永远直连：无条件把本 App 排除出 tun。App 自己的请求（ensure-peer/
+        // configs/cms 忙闲分）不走隧道——隧道半死(服务活着但数据面不通,典型于
+        // 休眠唤醒后)时不会把控制面一起拖进黑洞,自愈/重连通道保持可达。
+        // 例外：白名单模式下 allowed 非空、本 App 本就不在名单里(已隐式直连)，
+        // 再调 addDisallowedApplication 会抛 IllegalStateException，跳过即可。
+        if (!hasAllowedList) {
+            try { builder.addDisallowedApplication(packageName) } catch (t: Throwable) {
+                android.util.Log.w("singbox", "self-exclusion failed: $t")
+            }
+        }
 
         val pfd = builder.establish() ?: throw IllegalStateException("VpnService.establish() 返回 null")
         tunFd = pfd    // 持有；停止时主动 close 以真正拆掉 tun 接口(否则 VPN 一直挂着、网络死锁)

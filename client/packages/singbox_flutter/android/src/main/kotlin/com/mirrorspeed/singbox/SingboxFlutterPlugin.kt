@@ -175,26 +175,42 @@ class SingboxFlutterPlugin :
             }
 
             "stop" -> {
-                // 跨进程：发 Intent 给 :singbox 服务停止。阻塞的拆除发生在那个进程，
-                // 不影响主进程 UI/WireGuard。
+                // 跨进程停止，双通道保险：
+                //  1) CTRL 广播 → :singbox 的 SingboxControlReceiver → instance.stopNow()。
+                //     manifest 显式广播不受后台 startService 限制，必达（之前走
+                //     startService(STOP)，后台时被拦 → "有时候断不掉"/僵尸隧道）。
+                //  2) stopService 属于「停」而非「起」，后台同样允许 → onDestroy→stopBox。
                 android.util.Log.d("singbox", "plugin: stop requested (main proc)")
-                try {
-                    context.startService(Intent(context, SingboxVpnService::class.java)
-                        .setAction(SingboxVpnService.ACTION_STOP))
-                } catch (e: Throwable) {
-                    // Android 8+ 后台启动服务可能被拦（BackgroundServiceStartNotAllowed）→
-                    // 这才是「有时候断不掉」的头号嫌疑：Intent 没送达 :singbox。
-                    android.util.Log.e("singbox", "plugin: startService(STOP) FAILED", e)
-                }
+                sendCtrl("stop")
+                try { context.stopService(Intent(context, SingboxVpnService::class.java)) }
+                catch (_: Throwable) {}
                 stopStatusClient()
                 result.success(null)
             }
 
-            "stage" -> result.success(lastStage)
+            "stage" -> {
+                // 主动探活：广播让 :singbox 回播真实 stage。lastStage 只在服务广播时
+                // 更新——主进程被杀重启后它是过期的默认值，必须问服务要；等回包再答。
+                sendCtrl("stage")
+                mainHandler.postDelayed({ result.success(lastStage) }, 300)
+            }
 
             "transferRxTx" -> result.success(listOf(lastDownTotal, lastUpTotal))
 
             else -> result.notImplemented()
+        }
+    }
+
+    /// 发显式控制广播给 :singbox 进程的 SingboxControlReceiver（后台必达）。
+    private fun sendCtrl(op: String) {
+        try {
+            context.sendBroadcast(
+                Intent(SingboxVpnService.ACTION_CTRL)
+                    .setClassName(context.packageName,
+                        "com.mirrorspeed.singbox.SingboxControlReceiver")
+                    .putExtra("op", op))
+        } catch (t: Throwable) {
+            android.util.Log.w("singbox", "ctrl '$op' broadcast failed: $t")
         }
     }
 

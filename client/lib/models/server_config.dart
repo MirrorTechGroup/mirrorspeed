@@ -181,26 +181,47 @@ class ServerConfig {
 }
 
 // ISO alpha-2 → 大洲代码（AS 亚洲 / EU 欧洲 / NA 北美 / SA 南美 / OC 大洋洲 / AF 非洲 / OT 其他）。
-// 只列出本服务网络可能出现的国家，未列出的归 OT。
+// 覆盖与 free_country.dart 的 _kByIso 同步扩展；未列出的归 OT。
 const Map<String, String> _continentByIso = {
   // 亚洲
   'CN': 'AS', 'HK': 'AS', 'TW': 'AS', 'MO': 'AS', 'JP': 'AS', 'KR': 'AS',
-  'SG': 'AS', 'MY': 'AS', 'TH': 'AS', 'VN': 'AS', 'ID': 'AS', 'PH': 'AS',
-  'IN': 'AS', 'AE': 'AS', 'TR': 'AS', 'IL': 'AS', 'KZ': 'AS',
+  'KP': 'AS', 'SG': 'AS', 'MY': 'AS', 'TH': 'AS', 'VN': 'AS', 'ID': 'AS',
+  'PH': 'AS', 'MM': 'AS', 'KH': 'AS', 'LA': 'AS', 'BN': 'AS', 'TL': 'AS',
+  'IN': 'AS', 'PK': 'AS', 'BD': 'AS', 'LK': 'AS', 'NP': 'AS', 'BT': 'AS',
+  'MV': 'AS', 'AF': 'AS', 'MN': 'AS', 'KZ': 'AS', 'KG': 'AS', 'UZ': 'AS',
+  'TJ': 'AS', 'TM': 'AS',
+  // 中东
+  'AE': 'AS', 'SA': 'AS', 'QA': 'AS', 'KW': 'AS', 'BH': 'AS', 'OM': 'AS',
+  'JO': 'AS', 'LB': 'AS', 'IQ': 'AS', 'IR': 'AS', 'SY': 'AS', 'IL': 'AS',
+  'PS': 'AS', 'YE': 'AS', 'TR': 'AS', 'CY': 'AS', 'GE': 'AS', 'AM': 'AS',
+  'AZ': 'AS',
   // 欧洲
-  'DE': 'EU', 'FR': 'EU', 'GB': 'EU', 'NL': 'EU', 'IT': 'EU', 'ES': 'EU',
-  'SE': 'EU', 'CH': 'EU', 'PL': 'EU', 'FI': 'EU', 'NO': 'EU', 'IE': 'EU',
-  'AT': 'EU', 'BE': 'EU', 'DK': 'EU', 'RU': 'EU', 'UA': 'EU', 'RO': 'EU',
-  'CZ': 'EU', 'PT': 'EU', 'GR': 'EU', 'HU': 'EU',
-  // 北美
-  'US': 'NA', 'CA': 'NA', 'MX': 'NA',
+  'GB': 'EU', 'DE': 'EU', 'FR': 'EU', 'NL': 'EU', 'IT': 'EU', 'ES': 'EU',
+  'PT': 'EU', 'SE': 'EU', 'CH': 'EU', 'PL': 'EU', 'FI': 'EU', 'NO': 'EU',
+  'IE': 'EU', 'AT': 'EU', 'BE': 'EU', 'DK': 'EU', 'CZ': 'EU', 'SK': 'EU',
+  'HU': 'EU', 'RO': 'EU', 'BG': 'EU', 'GR': 'EU', 'UA': 'EU', 'BY': 'EU',
+  'MD': 'EU', 'RU': 'EU', 'EE': 'EU', 'LV': 'EU', 'LT': 'EU', 'SI': 'EU',
+  'HR': 'EU', 'RS': 'EU', 'BA': 'EU', 'MK': 'EU', 'AL': 'EU', 'ME': 'EU',
+  'IS': 'EU', 'LU': 'EU', 'MT': 'EU', 'LI': 'EU', 'MC': 'EU', 'AD': 'EU',
+  'FO': 'EU', 'GI': 'EU', 'JE': 'EU', 'GG': 'EU', 'IM': 'EU', 'SM': 'EU',
+  // 北美（含中美/加勒比）
+  'US': 'NA', 'CA': 'NA', 'MX': 'NA', 'BZ': 'NA', 'GT': 'NA', 'SV': 'NA',
+  'HN': 'NA', 'NI': 'NA', 'CR': 'NA', 'PA': 'NA', 'CU': 'NA', 'JM': 'NA',
+  'HT': 'NA', 'DO': 'NA', 'PR': 'NA', 'BS': 'NA', 'TT': 'NA',
   // 南美
-  'BR': 'SA', 'AR': 'SA', 'CL': 'SA', 'CO': 'SA', 'PE': 'SA',
-  // 大洋洲
-  'AU': 'OC', 'NZ': 'OC',
+  'BR': 'SA', 'AR': 'SA', 'CL': 'SA', 'CO': 'SA', 'PE': 'SA', 'VE': 'SA',
+  'EC': 'SA', 'BO': 'SA', 'PY': 'SA', 'UY': 'SA', 'GY': 'SA', 'SR': 'SA',
   // 非洲
-  'ZA': 'AF', 'EG': 'AF', 'NG': 'AF',
+  'ZA': 'AF', 'EG': 'AF', 'NG': 'AF', 'KE': 'AF', 'ET': 'AF', 'GH': 'AF',
+  'TZ': 'AF', 'UG': 'AF', 'DZ': 'AF', 'MA': 'AF', 'TN': 'AF', 'LY': 'AF',
+  'SD': 'AF', 'AO': 'AF', 'MZ': 'AF', 'ZW': 'AF', 'NA': 'AF', 'BW': 'AF',
+  'MU': 'AF', 'CI': 'AF', 'SN': 'AF', 'CM': 'AF', 'CD': 'AF', 'ST': 'AF',
+  // 大洋洲
+  'AU': 'OC', 'NZ': 'OC', 'FJ': 'OC', 'PG': 'OC',
 };
+
+/// ISO alpha-2 → 大洲代码（免费节点等国家→大洲映射用；未识别 → 'OT'）。
+String continentOfIso(String iso) => _continentByIso[iso] ?? 'OT';
 
 /// 大洲展示名（中/英）与排序权重。
 const Map<String, int> kContinentOrder = {

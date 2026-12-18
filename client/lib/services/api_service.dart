@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../env.dart';
+import '../utils/tunnel_probe.dart';
 import '../models/server_config.dart';
 import 'free_node_service.dart';
 
@@ -65,12 +66,26 @@ class ApiService {
   }
 
   /// 连上节点后经隧道刷新动态前置清单；失败静默（静态 kApiBases 仍兜底）。
-  /// 须在隧道已连通时调用，否则被封域名拉不到也就无从更新。
+  /// 须在隧道已连通时调用。App 自身已排除出 tun，普通 http 走直连（被封域名
+  /// 拉不到），所以逐个 base 走 sing-box 本地 probe 入站（真隧道数据面）；
+  /// 隧道探测口不可用时退回直连 _get。
   Future<void> refreshFronts() async {
+    String? body;
+    for (final base in _bases) {
+      final r = await TunnelProbe.httpGet('$base/api/mobile/current-fronts',
+          headers: _headers, timeout: const Duration(seconds: 8));
+      if (r != null) { body = r.$1 == 200 ? r.$2 : null; break; }
+    }
+    // probe 入站不在（老配置/引擎未起）→ 退回直连尽力一试。
+    body ??= await () async {
+      try {
+        final res = await _get('/api/mobile/current-fronts');
+        return res.statusCode == 200 ? res.body : null;
+      } catch (_) { return null; }
+    }();
+    if (body == null) return;
     try {
-      final res = await _get('/api/mobile/current-fronts');
-      if (res.statusCode != 200) return;
-      final j = jsonDecode(res.body) as Map<String, dynamic>;
+      final j = jsonDecode(body) as Map<String, dynamic>;
       final fronts = ((j['fronts'] as List?) ?? const [])
           .map((e) => e.toString()).where(_validFront).toList();
       if (fronts.isEmpty) return;

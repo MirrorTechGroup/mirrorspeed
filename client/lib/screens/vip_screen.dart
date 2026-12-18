@@ -474,43 +474,51 @@ class _VipScreenState extends State<VipScreen> {
     }
   }
 
-  // .pay 三列支付格：图标块（品牌色或卡面渐变）+ 名称，选中薄荷描边，推荐角标。
+  // 支付方式格（两等分横排）：左图标块(品牌色圆角) + 名称，选中薄荷描边+浅绿底，推荐角标。
   Widget _payCell(String key, String label, Color bg, String? glyph,
       {IconData? icon, bool recommend = false}) {
     final ms = context.ms;
     final on = _payMethod == key;
     return Expanded(child: GestureDetector(
       onTap: () => setState(() => _payMethod = key),
-      child: Stack(clipBehavior: Clip.none, children: [
-        Container(
-          padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 4),
-          decoration: BoxDecoration(
-            color: ms.card, borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: on ? ms.brand : ms.cardBorder,
-              width: on ? 1.5 : 1),
-            boxShadow: on ? [BoxShadow(color: ms.brand.withOpacity(0.28),
-              blurRadius: 20, offset: const Offset(0, 8), spreadRadius: -6)]
-              : ms.softShadow),
-          child: Column(children: [
-            Container(width: 34, height: 34, alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: bg, borderRadius: BorderRadius.circular(10)),
-              child: icon != null
-                  ? Icon(icon, size: 14, color: Colors.white)
-                  : Text(glyph!, style: const TextStyle(fontSize: 15,
-                      fontWeight: FontWeight.w800, color: Colors.white))),
-            const SizedBox(height: 7),
-            Text(label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600,
-              color: ms.textPrimary)),
-          ]),
-        ),
-        if (recommend)
-          Positioned(top: -7, right: 6, child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-            decoration: BoxDecoration(color: ms.brand, borderRadius: BorderRadius.circular(5)),
-            child: Text(tr('推荐', 'Best'), style: TextStyle(fontSize: 9,
-              fontWeight: FontWeight.w700, color: ms.onBrand)))),
-      ]),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        height: 54,
+        decoration: BoxDecoration(
+          color: on ? ms.brand.withOpacity(0.08) : ms.card,
+          borderRadius: BorderRadius.circular(13),
+          border: Border.all(color: on ? ms.brand : ms.cardBorder,
+            width: on ? 1.5 : 1),
+          boxShadow: on ? [BoxShadow(color: ms.brand.withOpacity(0.24),
+            blurRadius: 18, offset: const Offset(0, 7), spreadRadius: -7)]
+            : ms.softShadow),
+        child: Stack(clipBehavior: Clip.none, children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(children: [
+              Container(width: 32, height: 32, alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: bg, borderRadius: BorderRadius.circular(9)),
+                child: icon != null
+                    ? Icon(icon, size: 15, color: Colors.white)
+                    : Text(glyph!, style: const TextStyle(fontSize: 14,
+                        fontWeight: FontWeight.w800, color: Colors.white))),
+              const SizedBox(width: 9),
+              Text(label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
+                color: ms.textPrimary)),
+              const Spacer(),
+              if (on) Icon(Icons.check_circle_rounded, size: 16, color: ms.brand),
+            ]),
+          ),
+          if (recommend)
+            Positioned(top: -7, right: 8, child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+              decoration: BoxDecoration(color: ms.brand,
+                borderRadius: BorderRadius.circular(5)),
+              child: Text(tr('推荐', 'Best'), style: TextStyle(fontSize: 8.5,
+                fontWeight: FontWeight.w700, color: ms.onBrand)))),
+        ]),
+      ),
     ));
   }
 
@@ -550,53 +558,87 @@ class _VipScreenState extends State<VipScreen> {
     openPortal('/dashboard/billing?plan=$_pick&method=$method&autopay=1');
   }
 
-  // ── 通用套餐行（.pl：选中金边+金底染色；左 ck 圆勾+名称+副标，右价格）──
+  // ── 通用套餐行：未选白卡；选中浅金渐变底+金描边+左 4px 金条+金色勾选。──
   Widget _planRow(_Plan p, {required bool selected, required VoidCallback onTap,
       required String priceBig, required String priceSub}) {
     final ms = context.ms;
     final save = p.savePct;
     return GestureDetector(
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        height: 64,
         decoration: BoxDecoration(
           gradient: selected
-              ? LinearGradient(colors: [ms.gold.withOpacity(0.12), ms.gold.withOpacity(0.04)],
+              ? LinearGradient(colors: [ms.gold.withOpacity(0.20), ms.gold.withOpacity(0.06)],
                   begin: Alignment.topLeft, end: Alignment.bottomRight)
               : null,
           color: selected ? null : ms.card,
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(14),
           border: Border.all(color: selected ? ms.gold : ms.cardBorder,
             width: selected ? 1.5 : 1),
           boxShadow: selected
-              ? [BoxShadow(color: ms.gold.withOpacity(0.30), blurRadius: 24,
-                  offset: const Offset(0, 10), spreadRadius: -6)]
+              ? [BoxShadow(color: ms.gold.withOpacity(0.30), blurRadius: 22,
+                  offset: const Offset(0, 8), spreadRadius: -7)]
               : ms.softShadow),
-        child: Row(children: [
-          Container(width: 22, height: 22, alignment: Alignment.center,
-            decoration: BoxDecoration(shape: BoxShape.circle,
-              border: Border.all(color: selected ? ms.gold : ms.ringTrack, width: 1.5),
-              color: selected ? ms.gold : Colors.transparent),
-            child: selected ? const Icon(Icons.check, size: 13, color: _goldInk) : null),
-          const SizedBox(width: 12),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Text(p.name, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600,
-                color: ms.textPrimary)),
-              if (p.best) ...[
-                const SizedBox(width: 6),
-                Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: const BoxDecoration(gradient: _goldGrad, borderRadius: BorderRadius.all(Radius.circular(6))),
-                  child: Text(tr('最划算', 'BEST'), style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: _goldInk))),
-              ],
+        child: Stack(children: [
+          if (selected)
+            Positioned(left: 0, top: 12, bottom: 12, child: Container(
+              width: 4, decoration: const BoxDecoration(gradient: _goldGrad,
+                borderRadius: BorderRadius.horizontal(right: Radius.circular(2))))),
+          Padding(
+            padding: EdgeInsets.only(left: selected ? 18 : 16, right: 14),
+            child: Row(children: [
+              Expanded(child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Text(p.name, style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700,
+                    color: ms.textPrimary)),
+                  if (p.best) ...[
+                    const SizedBox(width: 6),
+                    Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: const BoxDecoration(gradient: _goldGrad,
+                        borderRadius: BorderRadius.all(Radius.circular(6))),
+                      child: Text(tr('最划算', 'BEST'), style: const TextStyle(fontSize: 9,
+                        fontWeight: FontWeight.w800, color: _goldInk, height: 1.1))),
+                  ],
+                ]),
+                const SizedBox(height: 3),
+                Row(children: [
+                  Text(priceSub, style: TextStyle(fontSize: 11, color: ms.textSecondary)),
+                  if (save > 0) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                      decoration: BoxDecoration(
+                        color: ms.gold.withOpacity(selected ? 0.30 : 0.16),
+                        borderRadius: BorderRadius.circular(5)),
+                      child: Text('${tr('省', 'save')} $save%',
+                        style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800,
+                          color: ms.isDark ? kGold : _goldInk, height: 1.1))),
+                  ],
+                ]),
+              ])),
+              Column(mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.end, children: [
+                Row(crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic, children: [
+                  Text(priceBig, style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800,
+                    letterSpacing: -0.5, fontFamily: 'monospace',
+                    color: selected ? (ms.isDark ? kGold : _goldInk) : ms.textPrimary,
+                    fontFeatures: const [FontFeature.tabularFigures()])),
+                  if (selected) ...[
+                    const SizedBox(width: 7),
+                    Container(width: 18, height: 18, alignment: Alignment.center,
+                      decoration: const BoxDecoration(gradient: _goldGrad,
+                        shape: BoxShape.circle),
+                      child: const Icon(Icons.check_rounded, size: 12, color: _goldInk)),
+                  ],
+                ]),
+              ]),
             ]),
-            const SizedBox(height: 2),
-            Text('$priceSub${save > 0 ? ' · ${tr('省', 'save')} $save%' : ''}',
-              style: TextStyle(fontSize: 11.5, color: ms.textSecondary)),
-          ])),
-          Text(priceBig, style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700,
-            letterSpacing: -0.5, color: ms.textPrimary, fontFamily: 'monospace',
-            fontFeatures: const [FontFeature.tabularFigures()])),
+          ),
         ]),
       ),
     );

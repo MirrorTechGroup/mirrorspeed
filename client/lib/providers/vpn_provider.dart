@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/services.dart'; // PlatformException + rootBundle
-import 'package:http/http.dart' as http;
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../brand.dart';
@@ -12,6 +11,7 @@ import '../vpn/vpn_engine.dart';
 import '../vpn/proxy_core_engine.dart';
 import '../vpn/singbox_config.dart';
 import '../utils/rule_set_assets.dart';
+import '../utils/tunnel_probe.dart';
 import '../utils/dns_region.dart';
 import '../utils/accel_store.dart';
 import '../utils/net_options_store.dart';
@@ -773,6 +773,21 @@ class VpnProvider extends ChangeNotifier {
     // 关掉 → "write tun: I/O error" → 免费 egress 探测失败、判定连不上。与 _teardown 的守卫对称。
     if (_status == VpnStatus.disconnected && !_switchingToRelay) {
       _fallbackTimer?.cancel();
+      // 僵尸隧道兜底：主进程被杀重启后 _status 是 disconnected，但 :singbox
+      // 进程可能还活着、tun 还挂着（且因自愈黑洞把自己卡死）。探活发现原生侧
+      // 仍有隧道时照样发一次 STOP（幂等无害）把它拆掉。免费隧道(owner=free)
+      // 除外——那是别家的活动隧道，拆了会误伤免费连接。
+      try {
+        if (ProxyCoreEngine.activeOwner != 'free') {
+          final st = await _engine.stage()
+              .timeout(const Duration(seconds: 2), onTimeout: () => VpnStage.disconnected);
+          if (st != VpnStage.disconnected) {
+            debugPrint('[VPN] disconnect: 检测到残留隧道(stage=$st)，补发 STOP');
+            try { await _engine.stop().timeout(const Duration(seconds: 3), onTimeout: () {}); }
+            catch (_) {}
+          }
+        }
+      } catch (_) {}
       notifyListeners();
       return;
     }
@@ -871,16 +886,11 @@ class VpnProvider extends ChangeNotifier {
   }
 
   /// 通用连通性探测：经隧道请求外网 generate_204，5 秒超时。
-  /// 返回 true 表示隧道内流量真正畅通。
+  /// 必须走「隧道内」探测——App 自身已被排除出 tun，普通 http.get 走直连，
+  /// 即使数据面死了也会返回 true（僵尸隧道探不出来）。改经 sing-box 本地
+  /// mixed inbound(SOCKS5) 转发，流量真正穿过数据面。
   Future<bool> _probeConnectivity({Duration timeout = const Duration(seconds: 5)}) async {
-    try {
-      final res = await http.get(
-        Uri.parse('https://connectivitycheck.gstatic.com/generate_204'),
-      ).timeout(timeout);
-      return res.statusCode == 204 || res.statusCode < 400;
-    } catch (_) {
-      return false;
-    }
+    return TunnelProbe.alive(timeout: timeout);
   }
 
   // ── 连接后实时延迟（每 30s 刷新，展示用）──────────────────────────────────
@@ -910,19 +920,15 @@ class VpnProvider extends ChangeNotifier {
 
   Future<void> _measureConnectedPing() async {
     if (_status != VpnStatus.connected) return;
-    try {
-      final sw = Stopwatch()..start();
-      final res = await http.get(
-        Uri.parse('https://connectivitycheck.gstatic.com/generate_204'),
-      ).timeout(const Duration(seconds: 5));
-      sw.stop();
-      if (res.statusCode == 204 || res.statusCode < 400) {
-        _connectedPingMs = _optimizePing(sw.elapsedMilliseconds);
-        notifyListeners();
-      }
-    } catch (_) {
-      // 单次失败保留上次值，不清零（避免偶发抖动把延迟显示成 --）
+    // 经隧道探测（同 _probeConnectivity）：直连 RTT 不代表隧道体感。
+    final r = await TunnelProbe.httpGet(
+        'http://connectivitycheck.gstatic.com/generate_204',
+        timeout: const Duration(seconds: 5));
+    if (r != null && r.$1 < 400) {
+      _connectedPingMs = _optimizePing(TunnelProbe.lastRttMs);
+      notifyListeners();
     }
+    // 单次失败保留上次值，不清零（避免偶发抖动把延迟显示成 --）
   }
 
   // ── App 从后台/深度休眠恢复时调用（由 app.dart 生命周期监听触发）──────────
@@ -981,9 +987,9 @@ class VpnProvider extends ChangeNotifier {
     int rounds = 3,
     Duration gap = const Duration(milliseconds: 600),
   }) async {
-    // 已连接时「冻结」连接前测得的延迟：探测包会走隧道（你→VPN节点→目标节点），
-    // 导致其他节点延迟暴涨且失真。连接期间不重测，沿用连接前的值。
-    if (isConnected) return;
+    // 历史上「已连接则冻结」：探测包走隧道（你→VPN节点→目标节点），其他节点延迟
+    // 失真。现在 App 自身被排除出 tun，TCP 探测永远直连 → 连上时测的就是真实
+    // 到各节点的 RTT，不再需要冻结。
     // 用 TCP 握手 RTT 测可达性/延迟：对 nginx(AWG 节点 443) 和 Reality(sing-box 节点 443)
     // 都有效——而原来的 HTTPS GET /vpn-api/health 对 Reality 节点必失败(443 是裸 TCP 不是
     // HTTP)，导致 sing-box 节点永远测不到延迟、误显示离线。只连一下即断，纯测 1 个 RTT。

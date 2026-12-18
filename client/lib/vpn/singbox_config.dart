@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io' show Platform;
 import '../models/free_node.dart';
+import '../utils/tunnel_probe.dart';
 
 /// sing-box 以**独立进程**运行、自己管 tun 的平台：目前只有 Windows
 /// （`SingboxWindowsRunner` 跑 sing-box.exe + wintun）。这类平台要 strict_route 堵漏、
@@ -238,6 +239,14 @@ class SingboxConfig {
             'include_package': includePackages,
           if (smart && excludePackages != null && excludePackages.isNotEmpty)
             'exclude_package': excludePackages,
+        },
+        // 隧道内探测口：本机 127.0.0.1 SOCKS5(mixed)。App 被排除出 tun 后普通 http 走直连，
+        // 隧道健康/延迟探测改走这里(经 sing-box 转发=真实数据面)。随机口令防本机其它
+        // App 蹭代理；密码与 TunnelProbe.username/password 同步（在 build 时生成）。
+        {
+          'type': 'mixed', 'tag': 'local-probe',
+          'listen': '127.0.0.1', 'listen_port': TunnelProbe.port,
+          'users': [{'username': TunnelProbe.user, 'password': TunnelProbe.pass}],
         },
       ],
       'outbounds': [
