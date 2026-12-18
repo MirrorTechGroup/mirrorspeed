@@ -204,6 +204,13 @@ SUPABASE_SERVICE_KEY='<service_role>' bash vpn/11-sync-servers-setup.sh
     - **id=23 pll-disable-browser-lang v6**：修「zh 访客点 English → / 被 Polylang 302 弹回 /zh/」——根因是 `polylang.browser=1` 浏览器语言检测（cookie+Accept-Language 双输入）。filter 拦不住（PLL 在 plugins_loaded 早期读完 option 缓存）→ **幂等 update_option 把 browser 持久改 0**。勿用 `wp_redirect` 返 false 兜底（PLL 调完 exit → 200 空页面白屏）。
     **Polylang 默认语言是 English**（1671 篇曾全落英文「未分类」id=13；zh 首页 `/zh/`）。**Rank Math 免费版已跑完 Setup Wizard 接管 SEO**（meta/sitemap_index.xml/GSC/分析器），id=9 停用留作备用；WP 自带 `wp-sitemap.xml` 301 到 RM 的 `sitemap_index.xml`。
     **WAF**：theme-editor.php 的 PHP POST 403；Code Snippets REST **POST 新建能过、PUT 改代码被拦（小 JSON 如 `{"active":true}` 可过）** → 改 snippet = 新建 + 停旧的。LiteSpeed 缓存在跑，改后要 touch 文章触发清缓存。
+13. **「快速模式已连接但不通」第三类根因——多公网 IP 网卡上的裸 `redirect`**（ES01 实踩 2026-12-18）：
+    裸 `udp dport ... redirect to :PORT` 会把包 DNAT 到**网卡主地址**。若客户端拨入的是本机**次地址**，
+    回包源地址与 conntrack 记录的回复元组不匹配 → 内核不做反向 NAT → 回包源端口保持真实端口
+    （不是客户端拨的跳跃口）→ 客户端侧 NAT 丢包 → QUIC 握手超时。表现：直连 hy2 端口通、跳跃段全死。
+    **修：显式 `dnat ip to <域名A记录>:端口`**（域名 IP 是本机地址时）。04-singbox/setup-node/08-port-hopping
+    已打补丁。排查顺序：直连 :18443 通不通 → tcpdump 看回包 sport 是否还原为跳跃口 → `conntrack -L` 看回复元组。
+    ES01 的 `goalkeeper` sudo 密码在运维处索取；`/etc/nftables.conf` 需含 `include "/etc/sing-box/nftables.nft"`（防 flush 冲表）。
 
 ---
 

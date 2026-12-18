@@ -161,11 +161,22 @@ sing-box check -c "${SB_CONF}" && echo "    配置校验通过"
 echo "==> [5/8] nftables：UDP ${HOP_MIN}-${HOP_MAX} 重定向到 hy2 ${HY2_PORT}(端口跳跃)..."
 # 独立 table(inet ms_singbox)，不碰现有/将来的 05-nftables 主规则集。
 # redirect = 本机 DNAT；客户端在 30000-49999 间跳跃，统一重定向到固定监听端口。
+# 【多 IP 网卡坑】裸 redirect 改投「网卡主地址」；若客户端拨入的是本机次地址，
+# 回包源地址与 conntrack 记录失配 → 不做反向 NAT → 回包源端口不变 → 客户端 NAT 丢包，
+# 表现为「快速模式已连接但无流量」(ES01 双公网 IP 实踩)。域名 A 记录是本机地址时
+# 用显式 dnat 到该地址；公网 IP 不在本机的 NAT 后置机型(FRA01)仍用 redirect。
+DNAT_IP=$(dig +short "${DOMAIN}" A 2>/dev/null | tail -1 || true)
+if [[ -n "${DNAT_IP}" ]] && ip -4 addr show | grep -q "inet ${DNAT_IP}/"; then
+    HOP_NAT_RULE="udp dport ${HOP_MIN}-${HOP_MAX} dnat ip to ${DNAT_IP}:${HY2_PORT}"
+    echo "    显式 dnat ip to ${DNAT_IP}:${HY2_PORT}（多公网 IP 防 un-nat 失配）"
+else
+    HOP_NAT_RULE="udp dport ${HOP_MIN}-${HOP_MAX} redirect to :${HY2_PORT}"
+fi
 cat > /etc/sing-box/nftables.nft <<NFT
 table inet ms_singbox {
     chain prerouting {
         type nat hook prerouting priority -100; policy accept;
-        udp dport ${HOP_MIN}-${HOP_MAX} redirect to :${HY2_PORT}
+        ${HOP_NAT_RULE}
     }
 }
 NFT

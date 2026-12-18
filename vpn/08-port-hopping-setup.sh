@@ -113,10 +113,22 @@ fi
 # 清空旧规则（仅清链内规则，不影响 PREROUTING）
 iptables -t nat -F "${CHAIN}"
 
+# 多公网 IP 网卡：裸 REDIRECT 把包改投「网卡主地址」，回包源地址与 conntrack
+# 记录失配 → 不做反向 NAT → 回包源端口不变 → 客户端 NAT 丢包(ES01 双 IP 实踩)。
+# 用域名 A 记录显式 DNAT；域名取本机 LE 证书目录名，非本机地址则退回 REDIRECT。
+DNAT_IP=""
+LE_DOMAIN=$(basename "$(ls -d /etc/letsencrypt/live/*/ 2>/dev/null | head -1)" 2>/dev/null || true)
+[[ -n "${LE_DOMAIN}" ]] && DNAT_IP=$(dig +short "${LE_DOMAIN}" A 2>/dev/null | tail -1 || true)
+if [[ -n "${DNAT_IP}" ]] && ip -4 addr show | grep -q "inet ${DNAT_IP}/"; then
+    TARGET_ARGS=(-j DNAT --to-destination "${DNAT_IP}:${AWG_PORT}")
+else
+    TARGET_ARGS=(-j REDIRECT --to-port "${AWG_PORT}")
+fi
+
 # 添加全部窗口的 DNAT 规则（current ± WINDOW_RADIUS）
 for port in "${PORTS[@]}"; do
     iptables -t nat -A "${CHAIN}" -p udp --dport "${port}" \
-        -j REDIRECT --to-port "${AWG_PORT}"
+        "${TARGET_ARGS[@]}"
 done
 
 # 确保 PREROUTING 钩入自定义链（幂等）
