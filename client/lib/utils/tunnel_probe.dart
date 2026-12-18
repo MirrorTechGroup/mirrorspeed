@@ -4,10 +4,12 @@
 // 背景：App 自身被 addDisallowedApplication 排除出 tun 后，普通 http.get 走直连，
 // 不能用作隧道健康探测。SOCKS5 入站由 sing-box 内部转发，天然在隧道内；
 // 带随机密码认证，防本机其它 App 蹭代理。
+//
+// 实现注意：dart:io Socket 是单订阅流，全程只允许一个 listen——所有读操作
+// 通过共享缓冲 [buf] 轮询取数，不能在任何中间步骤用 await for / 二次 listen。
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 
 class TunnelProbe {
   static const String host = '127.0.0.1';
@@ -23,72 +25,6 @@ class TunnelProbe {
     return List.generate(16, (_) => c[_rand.nextInt(c.length)]).join();
   }
 
-  /// 经隧道 GET 一个 URL（仅 http/https 裸 GET，够 generate_204/小 JSON 用）。
-  /// 返回 (statusCode, body)。任何一步失败返回 null；RTT 在 [lastRttMs]。
-  static Future<(int, String)?> httpGet(String url,
-      {Duration timeout = const Duration(seconds: 6),
-       Map<String, String>? headers}) async {
-    final u = Uri.tryParse(url);
-    if (u == null) return null;
-    final isTls = u.scheme == 'https';
-    final targetPort = u.hasPort ? u.port : (isTls ? 443 : 80);
-    final sw = Stopwatch()..start();
-
-    Socket? sock;
-    try {
-      sock = await Socket.connect(host, port, timeout: timeout);
-      // ── 1) greeting: 只报 0x02(用户名密码)方法 ──
-      final r1 = await _xchg(sock, Uint8List.fromList([0x05, 0x01, 0x02]), 2, timeout);
-      if (r1 == null || r1[0] != 0x05 || r1[1] != 0x02) return null;
-      // ── 2) RFC1929 认证 ──
-      final u8 = user.codeUnits, p8 = pass.codeUnits;
-      final r2 = await _xchg(sock,
-          Uint8List.fromList([0x01, u8.length, ...u8, p8.length, ...p8]), 2, timeout);
-      if (r2 == null || r2[1] != 0x00) return null;
-      // ── 3) CONNECT host:port（域名式 0x03）──
-      final h = u.host.codeUnits;
-      final r3 = await _xchg(sock, Uint8List.fromList(
-          [0x05, 0x01, 0x00, 0x03, h.length, ...h, targetPort >> 8, targetPort & 0xFF]),
-          10, timeout);
-      if (r3 == null || r3.length < 2 || r3[1] != 0x00) return null;
-
-      // ── 4) 隧道通道已建立；HTTPS 要在通道内再套一层 TLS ──
-      Socket chan = sock;
-      if (isTls) {
-        chan = await SecureSocket.secure(sock, host: u.host)
-            .timeout(timeout);
-      }
-      final extra = (headers ?? const {})
-          .entries.map((e) => '${e.key}: ${e.value}\r\n').join();
-      final req = 'GET ${u.path.isEmpty ? '/' : u.path}${u.hasQuery ? '?${u.query}' : ''} '
-          'HTTP/1.1\r\nHost: ${u.host}\r\nUser-Agent: ms-probe\r\n'
-          '${extra}Connection: close\r\n\r\n';
-      chan.write(req);
-      await chan.flush();
-
-      // 读响应头（探测只关心 status；body 只在调用方要时读）
-      final buf = <int>[];
-      await for (final chunk in chan.timeout(timeout)) {
-        buf.addAll(chunk);
-        if (_headerEnd(buf) >= 0 && buf.length > 64 * 1024) break;
-      }
-      final head = String.fromCharCodes(buf.take(400));
-      final m = RegExp(r'HTTP/\d\.\d (\d{3})').firstMatch(head);
-      if (m == null) return null;
-      final code = int.parse(m.group(1)!);
-      final he = _headerEnd(buf);
-      final body = he >= 0 ? String.fromCharCodes(buf.sublist(he)) : '';
-      return (code, body);
-    } catch (_) {
-      return null;
-    } finally {
-      sw.stop();
-      try { sock?.destroy(); } catch (_) {}
-      // rttOutMs 目前未用，保留参数位
-      _lastRttMs = sw.elapsedMilliseconds;
-    }
-  }
-
   static int _lastRttMs = 0;
   static int get lastRttMs => _lastRttMs;
 
@@ -99,29 +35,134 @@ class TunnelProbe {
     return r != null && r.$1 < 400;
   }
 
-  // 发一段、等回 N 字节（少于预期也接受——取前 2 字节判结果即可）。
-  static Future<Uint8List?> _xchg(Socket s, List<int> req, int expect, Duration t) async {
-    final buf = <int>[];
-    final sub = s.timeout(t).listen(buf.addAll);
-    s.add(req);
-    await s.flush();
+  /// 经隧道 GET 一个 URL。返回 (statusCode, body)；任何一步失败返回 null。
+  /// RTT(SOCKS 握手起算)记录在 [lastRttMs]。https 目标在 SOCKS CONNECT 通道内
+  /// 再套 SecureSocket（若平台不允许包裹已读过的 socket 则返回 null，调用方兜底）。
+  static Future<(int, String)?> httpGet(String url,
+      {Duration timeout = const Duration(seconds: 6),
+       Map<String, String>? headers}) async {
+    final u = Uri.tryParse(url);
+    if (u == null || (u.scheme != 'http' && u.scheme != 'https')) return null;
+    final isTls = u.scheme == 'https';
+    final targetPort = u.hasPort ? u.port : (isTls ? 443 : 80);
+    final sw = Stopwatch()..start();
+
+    Socket? sock;
+    Socket? chan;                  // 最终发 HTTP 的通道（http 时 == sock）
+    StreamSubscription<List<int>>? sub;
     try {
-      final deadline = DateTime.now().add(t);
-      while (buf.length < 2 && DateTime.now().isBefore(deadline)) {
-        await Future.delayed(const Duration(milliseconds: 8));
+      final s = await Socket.connect(host, port, timeout: timeout);
+      sock = s;
+      final buf = <int>[];
+      var closed = false;
+      sub = s.listen(buf.addAll,
+          onDone: () => closed = true, onError: (_) => closed = true);
+
+      // 等到至少 n 字节或超时/关闭；返回实际可读字节数。
+      Future<int> wait(int n) async {
+        final dl = DateTime.now().add(timeout);
+        while (buf.length < n && !closed && DateTime.now().isBefore(dl)) {
+          await Future.delayed(const Duration(milliseconds: 8));
+        }
+        return buf.length;
       }
-      if (buf.length < 2) return null;
-      // 短回包（2-10B）多半一次到齐，多等 30ms 收尾
-      await Future.delayed(const Duration(milliseconds: 30));
-      return Uint8List.fromList(buf.sublist(0, buf.length < expect ? buf.length : expect));
+
+      // 从缓冲头部取出 n 字节。
+      List<int> take(int n) {
+        final out = buf.sublist(0, n);
+        buf.removeRange(0, n);
+        return out;
+      }
+
+      Future<void> send(List<int> b) async { s.add(b); await s.flush(); }
+
+      // ── 1) greeting: 只报 0x02(用户名密码)方法 ──
+      await send([0x05, 0x01, 0x02]);
+      if (await wait(2) < 2) return null;
+      final g = take(2);
+      if (g[0] != 0x05 || g[1] != 0x02) return null;
+
+      // ── 2) RFC1929 认证 ──
+      final u8 = user.codeUnits, p8 = pass.codeUnits;
+      await send([0x01, u8.length, ...u8, p8.length, ...p8]);
+      if (await wait(2) < 2) return null;
+      if (take(2)[1] != 0x00) return null;
+
+      // ── 3) CONNECT host:port（域名式 0x03）──
+      final h = u.host.codeUnits;
+      await send([0x05, 0x01, 0x00, 0x03, h.length, ...h,
+                  targetPort >> 8, targetPort & 0xFF]);
+      if (await wait(4) < 4) return null;
+      final head = take(4);
+      if (head[1] != 0x00) return null;          // REP != success
+      // 按 ATYP 跳过 BND.ADDR+BND.PORT：1=IPv4(6) 3=域名(1+len+2) 4=IPv6(18)
+      int skip;
+      if (head[3] == 0x01)      skip = 6;
+      else if (head[3] == 0x04) skip = 18;
+      else {
+        if (await wait(1) < 1) return null;
+        skip = take(1)[0] + 2;
+      }
+      if (await wait(skip) < skip) return null;
+      take(skip);
+
+      // ── 4) 通道已建；https 在其上再握手 TLS ──
+      if (isTls) {
+        await sub.cancel();                    // 交出 socket 所有权
+        sub = null;
+        try {
+          chan = await SecureSocket.secure(s, host: u.host).timeout(timeout);
+        } catch (_) {
+          return null;                          // 平台不许包裹已读 socket → 调用方兜底
+        }
+        chan.listen(buf.addAll,
+            onDone: () => closed = true, onError: (_) => closed = true);
+        chan.write(_httpReq(u, headers));
+        await chan.flush();
+      } else {
+        chan = s;
+        s.write(_httpReq(u, headers));
+        await s.flush();
+      }
+
+      // ── 5) 收响应头（>64KB 即截；探测只看 status，body 顺带）──
+      final dl = DateTime.now().add(timeout);
+      while (_headerEnd(buf) < 0 && !closed && DateTime.now().isBefore(dl)) {
+        await Future.delayed(const Duration(milliseconds: 8));
+        if (buf.length > 64 * 1024) break;
+      }
+      if (_headerEnd(buf) < 0) return null;
+      final resp = String.fromCharCodes(buf);
+      final m = RegExp(r'HTTP/\d\.\d (\d{3})').firstMatch(resp);
+      if (m == null) return null;
+      final code = int.parse(m.group(1)!);
+      final he = _headerEnd(buf);
+      final body = he >= 0 ? resp.substring(he.clamp(0, resp.length)) : '';
+      return (code, body);
+    } catch (_) {
+      return null;
     } finally {
-      await sub.cancel();
+      sw.stop();
+      _lastRttMs = sw.elapsedMilliseconds;
+      try { await sub?.cancel(); } catch (_) {}
+      try { chan?.destroy(); } catch (_) {}
+      if (chan != sock) { try { sock?.destroy(); } catch (_) {} }
     }
+  }
+
+  static String _httpReq(Uri u, Map<String, String>? headers) {
+    final extra = (headers ?? const {})
+        .entries.map((e) => '${e.key}: ${e.value}\r\n').join();
+    return 'GET ${u.path.isEmpty ? '/' : u.path}${u.hasQuery ? '?${u.query}' : ''} '
+        'HTTP/1.1\r\nHost: ${u.host}\r\nUser-Agent: ms-probe\r\n'
+        '${extra}Connection: close\r\n\r\n';
   }
 
   static int _headerEnd(List<int> b) {
     for (var i = 0; i + 3 < b.length; i++) {
-      if (b[i] == 13 && b[i + 1] == 10 && b[i + 2] == 13 && b[i + 3] == 10) return i + 4;
+      if (b[i] == 13 && b[i + 1] == 10 && b[i + 2] == 13 && b[i + 3] == 10) {
+        return i + 4;
+      }
     }
     return -1;
   }
