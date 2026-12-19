@@ -34,6 +34,10 @@ MinVersion=10.0
 [Languages]
 Name: "english";      MessagesFile: "compiler:Default.isl"
 Name: "chinesesimp";  MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+Name: "russian";      MessagesFile: "compiler:Languages\Russian.isl"
+Name: "spanish";      MessagesFile: "compiler:Languages\Spanish.isl"
+Name: "french";       MessagesFile: "compiler:Languages\French.isl"
+Name: "farsi";        MessagesFile: "compiler:Languages\Farsi.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
