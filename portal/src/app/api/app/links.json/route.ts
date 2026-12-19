@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic'
 const DEFAULTS = {
   version: 1,
   links: [
-    { key: 'github',   url: 'https://github.com/MirrorTechGroup', label: 'GitHub' },
+    { key: 'github',   url: 'https://github.com/Mirrorspeed',     label: 'GitHub' },
     { key: 'telegram', url: 'https://t.me/mirrorspeed',           label: 'Telegram' },
     { key: 'x',        url: 'https://x.com/MirrorspeedVPN',       label: 'X · @MirrorspeedVPN' },
     { key: 'airlane',  url: 'https://www.airlane.cloud',          label: 'airlane.cloud' },

@@ -20,7 +20,7 @@ class AppLinksService {
 
   // 线上不可达且无任何缓存时的兜底（与 portal 路由 DEFAULTS 保持一致）。
   static const List<AppLink> defaults = [
-    AppLink(key: 'github',   url: 'https://github.com/MirrorTechGroup', label: 'GitHub'),
+    AppLink(key: 'github',   url: 'https://github.com/Mirrorspeed',     label: 'GitHub'),
     AppLink(key: 'telegram', url: 'https://t.me/mirrorspeed',           label: 'Telegram'),
     AppLink(key: 'x',        url: 'https://x.com/MirrorspeedVPN',       label: 'X · @MirrorspeedVPN'),
     AppLink(key: 'airlane',  url: 'https://www.airlane.cloud',          label: 'airlane.cloud'),

@@ -667,19 +667,19 @@ class _ResourcesSectionState extends State<_ResourcesSection> {
     });
   }
 
-  static const _svgKeys = {'github', 'telegram', 'x'};
-  static const _fallbackIcons = <String, IconData>{
-    'airlane': Icons.cloud_outlined,
-    'poolvip': Icons.diamond_outlined,
-  };
+  static const _tintedSvgKeys = {'github', 'telegram', 'x'};
+  static const _pngKeys = {'airlane', 'poolvip'};
 
   Widget _icon(AppLink l) {
-    if (_svgKeys.contains(l.key)) {
+    if (_pngKeys.contains(l.key)) {
+      return Image.asset('assets/icon/${l.key}.png', width: 24, height: 24,
+        fit: BoxFit.contain);
+    }
+    if (_tintedSvgKeys.contains(l.key)) {
       return SvgPicture.asset('assets/icon/${l.key}.svg', width: 20, height: 20,
         colorFilter: ColorFilter.mode(msNow.textMuted, BlendMode.srcIn));
     }
-    return Icon(_fallbackIcons[l.key] ?? Icons.link_rounded,
-      size: 20, color: msNow.textMuted);
+    return Icon(Icons.link_rounded, size: 20, color: msNow.textMuted);
   }
 
   @override
@@ -694,26 +694,23 @@ class _ResourcesSectionState extends State<_ResourcesSection> {
       ),
       Container(
         width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 14),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
         decoration: msNow.cardDeco(r: 18),
-        child: Row(children: [
+        child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
           for (final l in _links)
-            Expanded(child: GestureDetector(
+            GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () => launchUrl(Uri.parse(l.url),
                 mode: LaunchMode.externalApplication),
-              child: Column(children: [
-                Container(
+              child: Padding(
+                padding: const EdgeInsets.all(4),
+                child: Container(
                   width: 38, height: 38, alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: ms.card2, borderRadius: BorderRadius.circular(12)),
                   child: _icon(l)),
-                const SizedBox(height: 6),
-                Text(l.label,
-                  style: TextStyle(fontSize: 10, color: ms.textSecondary),
-                  maxLines: 1, overflow: TextOverflow.ellipsis),
-              ]),
-            )),
+              ),
+            ),
         ]),
       ),
     ]);
