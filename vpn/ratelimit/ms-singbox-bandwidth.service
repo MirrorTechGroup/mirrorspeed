@@ -1,5 +1,5 @@
 [Unit]
-Description=MirrorSpeed sing-box per-tier download shaping (tc/ifb/nft)
+Description=MirrorSpeed sing-box per-user download shaping (tc/ifb/nft)
 After=network-online.target
 Wants=network-online.target
 # Re-apply after sing-box (re)starts, so marks always have a shaping target.

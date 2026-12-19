@@ -83,18 +83,20 @@
 sing-box。后端按 `vpn_servers.awg_enabled`/`sb_enabled` 下发：sb 节点拿 `singbox` 块。
 
 **限速（唯一方案 = TC+HTB，`vpn/ratelimit/ms-singbox-bandwidth.sh`）**：
-sing-box route 按 `auth_user` 打 `routing_mark`（free=1/paid=2，vpn-api `_sync_tier_routing` 维护）
-→ nft `inet msbw` 存 connmark → WAN clsact ingress 双链：
-**主=`matchall action connmark`（自带 conntrack 表查询，恢复 connmark→skb mark）+ `mirred`→ifb0**
-（未打标流量也绕行但落 default 类=不限速）；
+**每用户限速，绝不做整档聚合**。vpn-api `_sync_tier_routing` 给每个用户建独立 outbound
+`u-free-<name>`/`u-paid-<name>`，mark=`0x1100|slot`(免费)/`0x2200|slot`(付费)，
+slot=crc32(用户名)&0xFF → nft `inet msbw` 存 connmark → WAN clsact ingress 双链：
+**主=`matchall action connmark`（恢复完整 mark 含 slot→skb）+ `mirred`→ifb0**；
 **备选（act_connmark 缺失内核，SG01/ES01）= `protocol ip [+ipv6] matchall action ct`
-→ `flower ct_mark` → `skbedit` mark → `mirred`→ifb0**（⚠️ 只许挂 ip/ipv6 过滤器，
-`protocol all` 的 act_ct 会杀 ARP/VLAN 帧 → 邻居表饿死 → 整机断网，见 §7.14）。
-→ ifb0 HTB 整形。**限速值从 DB 读**（Supabase RPC `get_ratelimit_config`，
-app_config `ratelimit_*_mbit`，mbit≤0=不限速），优先级 DB→上次缓存→`bandwidth.env`→默认。
-粒度=**整档共享桶**（非每用户）、**只限下行**。
-`ms-singbox-bandwidth.timer` 每 5min 重跑：自愈（nftables `flush ruleset` 会清掉 msbw 表）+ 拉 DB 新值。
-fail-open：`act_connmark`/`act_ct` 都缺则全档不限速（act_connmark 在部分 5.15 内核静默 EINVAL——SG01/ES01）。
+→ 512 条 `flower ct_mark` 逐值匹配 + `skbedit` 原值盖章(保 slot) → `mirred`→ifb0**
+（⚠️ 只许挂 ip/ipv6 过滤器，`protocol all` 的 act_ct 会杀 ARP/VLAN 帧 → 整机断网，见 §7.14）。
+→ ifb0 HTB：fw `0x1100/0xFF00`→1:2(免费父类,rate=LINK 仅容器)、`0x2200/0xFF00`→1:3(付费父类)，
+父类下 `flow hash keys mark divisor 256` 散列进 256 个叶桶（1:100+/1:300+，叶限速=DB 值）。
+**限速值=每用户独享**：DB `ratelimit_*_mbit`（mbit≤0=不限速），RPC `get_ratelimit_config`。
+撞桶（两用户 slot 相同）才共享一桶。**只限下行**。
+`ms-singbox-bandwidth.timer` 每 5min 重跑：自愈 + 拉 DB 新值。
+fail-open：`act_connmark`/`act_ct` 都缺则不限速（act_connmark 在部分 5.15 内核静默 EINVAL——SG01/ES01）。
+⚠️ `struct_ok` 检查必须用 `grep -c` 不用 `-q`（512 类大输出早退 SIGPIPE→tc 死→假重建）。
 
 **Reality 占 443 + nginx 回落**（`NGINX_FALLBACK=1`）：nginx 从公网 443 挪到 `127.0.0.1:8080`，
 Reality 占 443 并把「非 Reality 流量」（老客户端健康探测 / wstunnel 强力 / 普通 HTTPS）透明回落给

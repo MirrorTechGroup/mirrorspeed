@@ -23,6 +23,7 @@ import re
 import subprocess
 import time
 import threading
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -770,51 +771,62 @@ class SingboxSyncUser(BaseModel):
     name:         str = Field(..., pattern=r"[a-zA-Z0-9_\-]{1,64}")
     uuid:         str = Field(..., min_length=1)
     hy2_password: str = Field(..., min_length=1)
-    tier:         str = "free"   # free | paid | exempt —— 驱动分级限速(route auth_user→routing_mark)
+    tier:         str = "free"   # free | paid | exempt —— 驱动每用户限速(route auth_user→独占 routing_mark)
 
 class SingboxSyncRequest(BaseModel):
     users: list[SingboxSyncUser]
     prune: bool = True
 
-# ── 分级限速:按 tier 维护 sing-box route 的打标规则(配合 ms-singbox-bandwidth.sh 的 tc)──
-# free→direct-free(routing_mark 1)/paid→direct-paid(mark 2)/exempt+节点自身→direct(不标记)。
-# 幂等:仅当 paid/exempt 名单或用户 inbound 变化时才改 config(由调用方据此 reload 一次)。
-# 保留节点上已有的其它 route 规则(非本功能的),把本功能规则排在最前(打标不改目的地,都是 direct)。
+# ── 每用户限速打标(配合 ms-singbox-bandwidth.sh 的 per-user 哈希桶)──
+# 每个用户一个 direct outbound，routing_mark = 0x1100|slot(免费)/0x2200|slot(付费)，
+# slot=crc32(用户名)&0xFF —— 同一用户恒定同 mark，不同用户进不同 tc 桶
+# (撞桶=两人共享一桶)。exempt/节点自身→direct 不打标(不限速)。
+# 只按用户限速，绝不做整档聚合桶。幂等：名单/mark 不变则不改 config。
+def _user_slot(name: str) -> int:
+    return zlib.crc32(name.encode()) & 0xFF
+
 def _sync_tier_routing(cfg: dict, desired: dict) -> bool:
-    paid   = sorted(n for n, u in desired.items() if getattr(u, "tier", "free") == "paid")
-    exempt = sorted(n for n, u in desired.items() if getattr(u, "tier", "free") == "exempt")
-    user_inbounds = sorted(
-        ib.get("tag") for ib in cfg.get("inbounds", [])
-        if ib.get("type") in ("vless", "trojan", "hysteria2") and ib.get("tag")
-    )
     changed = False
     obs = cfg.setdefault("outbounds", [])
     have = {o.get("tag"): o for o in obs}
     if "direct" not in have:
-        obs.append({"type": "direct", "tag": "direct"}); have = {o.get("tag"): o for o in obs}; changed = True
-    for tag, mark in (("direct-free", 1), ("direct-paid", 2)):
+        obs.append({"type": "direct", "tag": "direct"}); changed = True
+
+    # 期望的每用户 outbound(tag->mark) + auth_user 规则
+    want_obs = {}
+    rules = []
+    for name, u in sorted(desired.items()):
+        tier = getattr(u, "tier", "free")
+        if tier == "exempt":
+            rules.append({"auth_user": [name], "outbound": "direct"})
+            continue
+        base = 0x2200 if tier == "paid" else 0x1100
+        tag = f"u-{tier}-{name}"
+        want_obs[tag] = base | _user_slot(name)
+        rules.append({"auth_user": [name], "outbound": tag})
+
+    # 清除非期望的 u-* outbound（含旧 direct-free/direct-paid 共享档退役）
+    for o in list(obs):
+        tag = o.get("tag") or ""
+        if (tag.startswith("u-") and tag not in want_obs) or tag in ("direct-free", "direct-paid"):
+            obs.remove(o); changed = True
+    have = {o.get("tag"): o for o in obs}
+    for tag, mark in want_obs.items():
         o = have.get(tag)
         if o is None:
             obs.append({"type": "direct", "tag": tag, "routing_mark": mark}); changed = True
         elif o.get("type") != "direct" or o.get("routing_mark") != mark:
             o["type"] = "direct"; o["routing_mark"] = mark; changed = True
 
-    managed = []
-    if exempt:        managed.append({"auth_user": exempt, "outbound": "direct"})
-    if paid:          managed.append({"auth_user": paid,   "outbound": "direct-paid"})
-    if user_inbounds: managed.append({"inbound": user_inbounds, "outbound": "direct-free"})
-
     route = cfg.setdefault("route", {})
     old = route.get("rules", []) or []
     def _is_mine(r: dict) -> bool:
-        ob = r.get("outbound")
-        if ob in ("direct-free", "direct-paid"):
+        ob = r.get("outbound") or ""
+        if ob.startswith("u-") or ob in ("direct-free", "direct-paid"):
             return True
-        if ob == "direct" and "ms-monitor" in (r.get("auth_user") or []):
-            return True
-        return False
+        return ob == "direct" and bool(r.get("auth_user"))
     others = [r for r in old if not _is_mine(r)]
-    new_rules = managed + others
+    new_rules = rules + others
     if old != new_rules:
         route["rules"] = new_rules; changed = True
     if not route.get("final"):
@@ -825,7 +837,7 @@ def _sync_tier_routing(cfg: dict, desired: dict) -> bool:
 @app.post("/singbox/users/sync", status_code=200)
 def singbox_users_sync(req: SingboxSyncRequest, _key: str = Security(verify_api_key)):
     """全量对账：令各 inbound 的 users 与 desired 一致（keep-list 除外）。只 reload 一次。
-    同时按 tier 维护分级限速打标规则(direct-free/direct-paid)。"""
+    同时按 tier 维护每用户限速打标规则(u-free-<name>/u-paid-<name> outbound)。"""
     if req.prune and not req.users:
         raise HTTPException(status_code=400, detail="refusing to prune with empty desired set")
     desired = {u.name: u for u in req.users}
@@ -902,7 +914,8 @@ def _singbox_online() -> dict:
         return {"available": False, "error": str(e)[:160]}
     conns = data.get("connections") or []
     users, ips = set(), set()
-    # Layer 2: 按 tier 拆在线。连接的 outbound chain 带 direct-free/direct-paid(由分级限速 route 打标),
+    # Layer 2: 按 tier 拆在线。连接的 outbound chain 带 u-free-<name>/u-paid-<name>
+    # (每用户限速 route 打标；旧共享档 direct-free/direct-paid 兼容期内也认),
     # 据此把【在线连接/在线IP】拆成 free/paid/other(节点自身+exempt+未路由)。clash 不给用户名,
     # 故按 tier 统计(名单维度=非 ms- 注入由 nonms_users 另行告警;精确到用户名需 v2ray_api gRPC,待办)。
     t_conns = {"free": 0, "paid": 0, "other": 0}
@@ -914,8 +927,9 @@ def _singbox_online() -> dict:
         ip = md.get("sourceIP")
         if ip:
             ips.add(ip)
-        chains = c.get("chains") or []
-        tier = "free" if "direct-free" in chains else "paid" if "direct-paid" in chains else "other"
+        chains = [str(ch) for ch in (c.get("chains") or [])]
+        tier = "free" if any(ch.startswith("u-free-") for ch in chains) or "direct-free" in chains else \
+               "paid" if any(ch.startswith("u-paid-") for ch in chains) or "direct-paid" in chains else "other"
         t_conns[tier] += 1
         if ip:
             t_ips[tier].add(ip)
