@@ -26,6 +26,7 @@ set -euo pipefail
 
 SUPABASE_URL="${SUPABASE_URL:-https://yqckjzfwibklwokialac.supabase.co}"
 SUPABASE_ANON="${SUPABASE_ANON:-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlxY2tqemZ3aWJrbHdva2lhbGFjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzkxOTY1MzcsImV4cCI6MjA5NDc3MjUzN30.NDxrGI6mgVMjgJvBchTkOCcT_ldiEEWtpJkFOhFGYNA}"
+mkdir -p /etc/mirrorspeed
 DB_CACHE=/etc/mirrorspeed/bandwidth.db.json
 SIG=/run/ms-bandwidth.sig
 LINK_MBIT="${LINK_MBIT:-1000}"
