@@ -33,6 +33,10 @@ abstract class VpnEngine {
   /// 拆除隧道。
   Future<void> stop();
 
+  /// 引擎僵尸的最后手段：进程级强杀（释放 tun fd）。仅 stop() 后仍非
+  /// disconnected 时由调用方使用；默认实现可同 stop()。
+  Future<void> forceKill();
+
   /// 读取隧道累计 [rx, tx] 字节（用量计量）；不支持/未连接返回 [-1, -1]。
   Future<List<int>> transferRxTx();
 }

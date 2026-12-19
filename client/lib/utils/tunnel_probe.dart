@@ -17,14 +17,35 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:shared_preferences/shared_preferences.dart';
 
 class TunnelProbe {
   static const String host = '127.0.0.1';
   static const int    port = 19090;
 
-  /// 会话内随机 SOCKS5 凭据（首次使用时生成；与 sing-box mixed inbound 一致）。
-  static final String user = 'ms${_rand.nextInt(0xFFFF)}';
-  static final String pass = _genPass();
+  /// SOCKS5 凭据：**安装级持久化**（SharedPreferences），而非会话随机。
+  /// 会话随机凭证曾在 App 重启后与新会话不一致 → 残留引擎的 inbound 拒认
+  /// (auth fail) → alive() 被判「通道不可用」→ 健康检查退回直连、假显示已连接。
+  /// 持久化后 auth fail 只剩一种含义：引擎配置与我不符 = 孤儿/陈旧隧道。
+  static String user = _genUser();
+  static String pass = _genPass();
+  static bool _inited = false;
+
+  static String _genUser() => 'ms${_rand.nextInt(0xFFFF)}';
+
+  /// 从本地恢复凭据（无则生成并落盘）。幂等廉价；在任何配置构建/探测前调用。
+  static Future<void> ensureInit() async {
+    if (_inited) return;
+    _inited = true;
+    try {
+      final p = await SharedPreferences.getInstance();
+      final u = p.getString('tun_probe_user');
+      final w = p.getString('tun_probe_pass');
+      if (u != null && w != null) { user = u; pass = w; return; }
+      await p.setString('tun_probe_user', user);
+      await p.setString('tun_probe_pass', pass);
+    } catch (_) {}
+  }
   static final _rand = Random.secure();
 
   static String _genPass() {
@@ -39,23 +60,29 @@ class TunnelProbe {
   static String? lastFailStep;
 
   /// 探测隧道数据面：SOCKS5 → GET gstatic 204。
-  ///   true  = 通；false = 隧道数据面死；null = 探测通道不可用（回退直连语义）。
+  ///   true  = 通；false = 隧道数据面死/孤儿隧道(auth 拒认)；null = 探测通道不可用。
+  /// 注意：凭据持久化后，'auth' 失败只有一种解释——跑着的引擎配置与我不一致
+  /// （App 重启/升级后的残留引擎）→ 算"死"而不是"通道不可用"，让看门狗能
+  /// 清理孤儿隧道（此前归入豁免档导致残留隧道假显示已连接，12-19 实踩）。
   static Future<bool?> alive({Duration timeout = const Duration(seconds: 5)}) async {
+    await ensureInit();
     lastFailStep = null;
     final r = await httpGet('http://connectivitycheck.gstatic.com/generate_204',
         timeout: timeout);
     if (r != null) return r.$1 < 400;
-    const channelSteps = {'sock', 'greeting', 'auth'};
+    const channelSteps = {'sock', 'greeting'};   // 'auth' 已移出：凭据失配=孤儿隧道=判死
     if (channelSteps.contains(lastFailStep)) return null;
     return false;
   }
 
   /// 经隧道 GET 一个 URL。返回 (statusCode, body)；失败返回 null（原因在 lastFailStep）。
+  /// 先 ensureInit() 确保与引擎配置同一份持久化凭据。
   /// RTT(SOCKS 握手起算)记录在 [lastRttMs]。https 目标在 SOCKS CONNECT 通道内
   /// 再套 SecureSocket（若平台不允许包裹已读过的 socket 则返回 null，调用方兜底）。
   static Future<(int, String)?> httpGet(String url,
       {Duration timeout = const Duration(seconds: 6),
        Map<String, String>? headers}) async {
+    await ensureInit();
     final u = Uri.tryParse(url);
     if (u == null || (u.scheme != 'http' && u.scheme != 'https')) return null;
     final isTls = u.scheme == 'https';

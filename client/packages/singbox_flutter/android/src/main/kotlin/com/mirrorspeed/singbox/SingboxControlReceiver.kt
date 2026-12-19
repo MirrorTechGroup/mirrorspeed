@@ -25,8 +25,21 @@ class SingboxControlReceiver : BroadcastReceiver() {
                 android.util.Log.d("singbox", "ctrl: stop via broadcast")
                 val inst = SingboxVpnService.instance
                 if (inst != null) inst.stopNow()
-                else try { context.stopService(Intent(context, SingboxVpnService::class.java)) }
-                catch (_: Throwable) {}
+                else {
+                    // instance==null = 服务僵尸：对象已清但进程/box 可能还活着。
+                    // stopService 对已标记停止的组件是 no-op（12-19 实踩：广播收到
+                    // 但引擎纹丝不动、tun 挂着、全网黑洞）。进程内自灭是唯一能保证
+                    // 释放 tun fd + box 的手段。
+                    try { context.stopService(Intent(context, SingboxVpnService::class.java)) }
+                    catch (_: Throwable) {}
+                    android.util.Log.w("singbox", "ctrl: stop with null instance → kill zombie proc")
+                    android.os.Process.killProcess(android.os.Process.myPid())
+                }
+            }
+            "kill" -> {
+                // Dart 侧兜底强杀：stop 确认失败后的最后手段。
+                android.util.Log.w("singbox", "ctrl: force kill")
+                android.os.Process.killProcess(android.os.Process.myPid())
             }
             "stage" -> {
                 try {

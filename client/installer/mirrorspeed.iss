@@ -3,7 +3,7 @@
 ; 产物: client\build\MirrorSpeed-Setup-<ver>.exe
 
 #define MyAppName      "MirrorSpeed VPN"
-#define MyAppVersion   "3.1.1"
+#define MyAppVersion   "3.1.2"
 #define MyAppPublisher "MirrorSpeed"
 #define MyAppExeName   "mirrorspeed_vpn.exe"
 #define MyAppURL       "https://mirrorspeed.com"

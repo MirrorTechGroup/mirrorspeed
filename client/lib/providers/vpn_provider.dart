@@ -289,6 +289,9 @@ class VpnProvider extends ChangeNotifier {
     await _loadTrial();
     await _loadUsage();
     await _engine.initialize();
+    // SOCKS5 探测凭据恢复（持久化）：必须在任何配置构建/隧道探测之前，
+    // 保证与可能仍在运行的旧引擎是同一份凭据（否则 auth fail 误判）。
+    await TunnelProbe.ensureInit();
     _stageSub = _engine.stageStream.listen(_onStage);
 
     // 恢复上次选择的路由模式；首次无记录时：中文用户默认「智能」，其它默认「全局」。
@@ -333,6 +336,17 @@ class VpnProvider extends ChangeNotifier {
     try {
       final st = await _engine.stage();
       if (st == VpnStage.connected && _status != VpnStatus.connected) {
+        // 孤儿校验：先真探一次隧道数据面。false = 数据面死 / auth 凭据不认
+        // （残留引擎配置与新会话不一致）→ 是僵尸隧道，拆了别假显示「已连接」。
+        // null = inbound 还没起好（连接中途中断又重启）→ 先采纳，看门狗接管。
+        final ok = await TunnelProbe.alive(timeout: const Duration(seconds: 3));
+        if (ok == false) {
+          debugPrint('[VPN] 采纳校验失败：残留隧道数据面已死/凭据不认，拆除');
+          try { await _engine.stop().timeout(const Duration(seconds: 3), onTimeout: () {}); }
+          catch (_) {}
+          try { await _engine.forceKill(); } catch (_) {}
+          return;
+        }
         _status        = VpnStatus.connected;
         _statsBaseline = null;
         _startUsagePolling();
@@ -884,6 +898,16 @@ class VpnProvider extends ChangeNotifier {
             debugPrint('[VPN] disconnect: 检测到残留隧道(stage=$st)，补发 STOP');
             try { await _engine.stop().timeout(const Duration(seconds: 3), onTimeout: () {}); }
             catch (_) {}
+            // STOP 后仍未断开 = 引擎僵尸（instance==null 时原生 stop 是 no-op）→
+            // 进程级强杀，确保 tun fd 一定被回收。
+            try {
+              final st2 = await _engine.stage()
+                  .timeout(const Duration(seconds: 2), onTimeout: () => VpnStage.disconnected);
+              if (st2 != VpnStage.disconnected) {
+                debugPrint('[VPN] 残留隧道 STOP 无效(stage=$st2)，forceKill');
+                await _engine.forceKill();
+              }
+            } catch (_) {}
           }
         }
       } catch (_) {}
@@ -906,6 +930,18 @@ class VpnProvider extends ChangeNotifier {
     } catch (e) {
       debugPrint('[VPN] stopVpn error: $e');
     }
+    // 断开未确认（广播丢失/引擎僵尸）→ 进程级强杀兜底，保证 tun 一定释放。
+    // 归属守卫：st 仍 connected 但归「免费」时不杀（那是别家的活动隧道）。
+    try {
+      if (ProxyCoreEngine.activeOwner != 'free') {
+        final st = await _engine.stage()
+            .timeout(const Duration(seconds: 2), onTimeout: () => VpnStage.disconnected);
+        if (st != VpnStage.disconnected) {
+          debugPrint('[VPN] stop 后 stage 仍=$st，forceKill 兜底');
+          await _engine.forceKill();
+        }
+      }
+    } catch (_) {}
     _status   = VpnStatus.disconnected;   // 明确置为已断开（不依赖 stage 事件）
     _source   = ConnSource.premium;
     activeFreeNode = null;
@@ -995,14 +1031,19 @@ class VpnProvider extends ChangeNotifier {
   Future<bool> _probeConnectivity({Duration timeout = const Duration(seconds: 5)}) async {
     final t = await TunnelProbe.alive(timeout: timeout);
     if (t != null) return t;
-    try {
-      final res = await http.get(
-        Uri.parse('https://connectivitycheck.gstatic.com/generate_204'),
-      ).timeout(timeout);
-      return res.statusCode == 204 || res.statusCode < 400;
-    } catch (_) {
-      return false;
+    // 回退直连探测：多目标任一可达即算"底层网络正常"。
+    // gstatic 在境内不可达——单目标会让境内用户在探测通道故障时误杀健康隧道。
+    for (final u in const [
+      'https://connectivitycheck.gstatic.com/generate_204',
+      'http://connect.rom.miui.com/generate_204',
+      'http://wifi.vivo.com.cn/generate_204',
+    ]) {
+      try {
+        final res = await http.get(Uri.parse(u)).timeout(timeout);
+        if (res.statusCode < 400) return true;
+      } catch (_) {}
     }
+    return false;
   }
 
   // ── 连接后实时延迟（每 30s 刷新，展示用）──────────────────────────────────

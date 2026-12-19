@@ -73,6 +73,14 @@ class ProxyCoreEngine implements VpnEngine {
     await _control.invokeMethod('stop');
   }
 
+  /// 引擎僵尸的最后手段：让 :singbox 进程内自灭（OS 回收 tun fd + box）。
+  /// 仅在 stop() 后 stage 仍非 disconnected 时由调用方使用（残留引擎杀不死的兜底）。
+  @override
+  Future<void> forceKill() async {
+    if (_useDesktopRunner) { await _win!.stop(); return; }
+    await _control.invokeMethod('forceKill');
+  }
+
   @override
   Future<List<int>> transferRxTx() async {
     if (_useDesktopRunner) return _win!.transferRxTx();

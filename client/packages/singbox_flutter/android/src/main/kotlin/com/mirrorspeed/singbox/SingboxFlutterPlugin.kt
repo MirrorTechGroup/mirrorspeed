@@ -188,6 +188,16 @@ class SingboxFlutterPlugin :
                 result.success(null)
             }
 
+            "forceKill" -> {
+                // 引擎僵尸的最后手段：让 :singbox 进程内自灭（释放 tun fd + box）。
+                android.util.Log.w("singbox", "plugin: forceKill requested (main proc)")
+                sendCtrl("kill")
+                try { context.stopService(Intent(context, SingboxVpnService::class.java)) }
+                catch (_: Throwable) {}
+                stopStatusClient()
+                result.success(null)
+            }
+
             "stage" -> {
                 // 主动探活：广播让 :singbox 回播真实 stage。lastStage 只在服务广播时
                 // 更新——主进程被杀重启后它是过期的默认值，必须问服务要；等回包再答。

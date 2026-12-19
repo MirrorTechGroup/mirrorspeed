@@ -70,6 +70,11 @@ class SingboxVpnService : VpnService(), PlatformInterface, CommandServerHandler 
 
     override fun onCreate() { super.onCreate(); instance = this }
 
+    // instance 也要在每次 onStartCommand 复位：stopBox() 中途会把 instance 清 null，
+    // 若服务实例未被系统销毁（stopSelf 与后续 START 竞争）而 box 还活着，此后所有
+    // ctrl:stop 广播会因 instance==null 变 no-op → 孤儿引擎杀不掉（12-19 实踩）。
+    // 每次生命周期入口都重新登记，杜绝该窗口。
+
     /// 供插件调用：在后台线程拆除，绝不阻塞主线程。主线程一旦被 libbox 拆除阻塞，
     /// 系统在引擎切换时无法派发 VPN 接口变更广播 → "can't deliver broadcast" → 强杀 App。
     fun stopNow() {
@@ -86,6 +91,7 @@ class SingboxVpnService : VpnService(), PlatformInterface, CommandServerHandler 
     private var ifaceListener: InterfaceUpdateListener? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        instance = this   // 复位上注：stopBox 清 null 后若服务幸存，控制通道不能哑
         android.util.Log.d("singbox", "onStartCommand action=${intent?.action} (svc proc)")
         when (intent?.action) {
             ACTION_STOP -> { stopNow(); return START_NOT_STICKY }
