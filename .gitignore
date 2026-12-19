@@ -42,3 +42,7 @@ client/.release-secrets.local
 .wp-creds.local
 __pycache__/
 *.pyc
+
+# Play 发布服务账号密钥（本地投放用，勿提交）
+.play-sa.json
+client/.play-sa.json
