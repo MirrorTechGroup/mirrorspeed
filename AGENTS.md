@@ -235,11 +235,14 @@ SUPABASE_SERVICE_KEY='<service_role>' bash vpn/11-sync-servers-setup.sh
 14. **tc ingress 跑在 conntrack 之前 → `flower ct_mark` 裸用永远匹配不上**（DK01 实踩 2026-12-19）：
     clsact ingress 在 `__netif_receive_skb` 阶段执行，早于 PREROUTING 的 conntrack(-200)，
     skb `_nfct` 为空；flower 的 `ct_*` 只读 `_nfct` 指针、**不查表**。症状：规则装得上、
-    计数器永远 0、限速静默失效。**修：前置 `matchall action ct continue`**——`act_ct` 会对
-    每个入包做 conntrack 表查询并把条目挂上 skb。`act_connmark` 之所以可用也是因为它自带查询；
-    它在部分 5.15 内核 `finit_module` 静默 EINVAL（vermagic/文件均正常、零 dmesg——供应商缺陷）。
-    验证方法：本机 `python3` socket 设 `SO_MARK=1/2` 发包 → `tc -s filter/class` 计数应涨；
-    `conntrack` CLI 部分节点未装（DK01），`apt install conntrack`。
+    计数器永远 0、限速静默失效。`act_connmark` 自带表查询能工作，但它**在部分 5.15 内核
+    `finit_module` 静默 EINVAL**（vermagic/文件均正常、零 dmesg——供应商缺陷）。
+    **⚠️ 曾尝试用 `act_ct` 前置挂 conntrack 来救 ct_mark → 部署后 1~17min 内
+    US01/us02/SG01/DE02/HK01 五台节点全网断联**（所有 TCP 端口死、需机房控制台恢复，
+    2026-12-19 事故）——`act_ct` 会对入包跑 `nf_conntrack_in`+drop 路径，
+    **永远不要用 act_ct**。最终形态 = `matchall action connmark + mirred`（跑过多天的证明配置），
+    connmark 缺失的内核直接 fail-open。验证：`python3` socket `SO_MARK=1/2` 发包 →
+    `tc -s filter/class` 计数应涨；`conntrack` CLI 部分节点未装，`apt install conntrack`。
 15. **限速 fail-open 是静默的**：msbw 表被 `flush ruleset` 清掉 / tc 结构缺失时，
     限速放开但监控看不出来，只有带宽爆才发现 → timer 每 5min 自愈；长期解 = `/node/snapshot`
     加 shaping 状态上报（**待做**）。
