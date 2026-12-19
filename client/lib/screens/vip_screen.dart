@@ -380,23 +380,16 @@ class _VipScreenState extends State<VipScreen> {
         child: Container(
           height: 52, alignment: Alignment.center,
           decoration: BoxDecoration(
-            gradient: const LinearGradient(colors: kGoldGrad, stops: [0, 0.55, 1]),
+            gradient: const LinearGradient(colors: kGoldGrad, stops: [0, 0.55, 1],
+              begin: Alignment.topCenter, end: Alignment.bottomCenter),
             borderRadius: BorderRadius.circular(17),
-            boxShadow: [BoxShadow(color: const Color(0xFFD6A65A).withOpacity(0.5),
-              blurRadius: 30, offset: const Offset(0, 14), spreadRadius: -12)]),
-          child: Stack(alignment: Alignment.center, children: [
-            Positioned(left: 2, right: 2, top: 2, child: Container(
-              height: 20, decoration: BoxDecoration(
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(15)),
-                gradient: LinearGradient(begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Colors.white.withOpacity(0.38), Colors.white.withOpacity(0)])))),
-            _busy
+            boxShadow: [BoxShadow(color: const Color(0xFFB8863F).withOpacity(0.35),
+              blurRadius: 16, offset: const Offset(0, 6), spreadRadius: -6)]),
+          child: Center(child: _busy
               ? const SizedBox(width: 20, height: 20,
                   child: CircularProgressIndicator(strokeWidth: 2, color: _goldInk))
               : Text(tr('立即订阅', 'Subscribe'),
-                  style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800, color: _goldInk)),
-          ]))),
+                  style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800, color: _goldInk))))),
       const SizedBox(height: 4),
       Center(child: TextButton(onPressed: _busy ? null : _restore,
         child: Text(tr('恢复购买', 'Restore Purchases'), style: TextStyle(fontSize: 13, color: msNow.brand)))),
@@ -531,29 +524,17 @@ class _VipScreenState extends State<VipScreen> {
       child: Container(
         height: 52, alignment: Alignment.center,
         decoration: BoxDecoration(
-          gradient: const LinearGradient(colors: kGoldGrad, stops: [0, 0.55, 1]),
+          gradient: const LinearGradient(colors: kGoldGrad, stops: [0, 0.55, 1],
+            begin: Alignment.topCenter, end: Alignment.bottomCenter),
           borderRadius: BorderRadius.circular(17),
-          boxShadow: [BoxShadow(color: const Color(0xFFD6A65A).withOpacity(0.45),
-            blurRadius: 22, offset: const Offset(0, 10), spreadRadius: -10)]),
-        // 顶部内高光：ClipRRect 裁进按钮圆角内的窄光带（视觉上是光泽，不是第二条）。
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(17),
-          child: Stack(alignment: Alignment.center, children: [
-            Positioned(left: 0, right: 0, top: 0,
-              child: Container(height: 14,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter, end: Alignment.bottomCenter,
-                    colors: [Colors.white.withOpacity(0.30),
-                      Colors.white.withOpacity(0)])))),
-            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Icon(icon, size: 18, color: kGoldInk),
-              const SizedBox(width: 8),
-              Text(label, style: const TextStyle(fontSize: 15.5,
-                fontWeight: FontWeight.w800, color: kGoldInk)),
-            ]),
-          ]),
-        ),
+          boxShadow: [BoxShadow(color: const Color(0xFFB8863F).withOpacity(0.35),
+            blurRadius: 16, offset: const Offset(0, 6), spreadRadius: -6)]),
+        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Icon(icon, size: 18, color: kGoldInk),
+          const SizedBox(width: 8),
+          Text(label, style: const TextStyle(fontSize: 15.5,
+            fontWeight: FontWeight.w800, color: kGoldInk)),
+        ]),
       ),
     );
   }
