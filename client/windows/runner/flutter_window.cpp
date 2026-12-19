@@ -63,6 +63,16 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
+  // 引擎建视图时可能往父窗口塞回 WS_CAPTION/WS_THICKFRAME（实测：
+  // CreateWindow 用无边框 style，建完视图后 style 变成 0x14CA0000 带
+  // CAPTION → 出现"双层标题栏"）。视图建好后无条件剥掉并强制重算非客户区。
+  LONG_PTR fixed_style = GetWindowLongPtr(GetHandle(), GWL_STYLE);
+  fixed_style &= ~(WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZEBOX);
+  SetWindowLongPtr(GetHandle(), GWL_STYLE, fixed_style);
+  SetWindowPos(GetHandle(), nullptr, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                   SWP_FRAMECHANGED);
+
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
   });
@@ -127,6 +137,12 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // 无边框窗口：客户区铺满整个窗口（去掉标题栏/边框绘制），
+  // 同时保留 DWM 的圆角、阴影与最小化动画。
+  // 【必须先于引擎】HandleTopLevelWindowProc 会处理 WM_NCCALCSIZE 并返回
+  // 非空结果，排在它后面我们的 return 0 永远到不了 → 原生标题栏会显示。
+  if (message == WM_NCCALCSIZE && wparam) return 0;
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
@@ -138,11 +154,6 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
-    case WM_NCCALCSIZE:
-      // 无边框窗口：客户区铺满整个窗口（去掉标题栏/边框绘制），
-      // 同时保留 DWM 的圆角、阴影与最小化动画。
-      if (wparam) return 0;
-      break;
 
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
