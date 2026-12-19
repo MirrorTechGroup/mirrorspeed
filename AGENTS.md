@@ -163,6 +163,10 @@ SUPABASE_SERVICE_KEY='<service_role>' bash vpn/11-sync-servers-setup.sh
     --dart-define=API_BASE="$API_BASE"
   ```
   产物在 `client/build/app/outputs/flutter-apk/`（arm64 真机装 `app-arm64-v8a-release.apk`）。
+  **⚠️ `source` 和 `flutter build` 必须在同一条命令/同一 shell 里**——分开执行 dart-define
+  会传空串，SUPABASE_URL 编不进包 → 所有 Supabase 调用全挂（Google 登录报
+  `Failed to open /auth/v1/authorize?... ShellExecute error code 2`）。Windows 包同理。
+  验包：`grep -aoE '[a-z0-9]+\.supabase\.co' <app.so|libapp.so>` 应输出真实项目域名。
   **测试包一律用正式广告位，不传 `AD_TEST`**（用户明确要求；`kAdTestMode` 开关仅留作
   将来区分广告库存问题的诊断手段，默认不用）。
 - 当前 `pubspec.yaml` 版本 `2.6.3+93`。
