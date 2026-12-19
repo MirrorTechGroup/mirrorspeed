@@ -8,6 +8,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../env.dart';
 import '../utils/tunnel_probe.dart';
 import '../models/server_config.dart';
+import '../models/app_link.dart';
 import 'free_node_service.dart';
 
 class ApiService {
@@ -390,6 +391,24 @@ class ApiService {
       final b = jsonDecode(res.body) as Map<String, dynamic>;
       if (b['announcement'] == null) return null;
       return b['announcement'] as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // ── 「相关资源」外链（公开）#2 ────────────────────────────────────
+  // 返回 AppLink 列表；失败/为空返回 null，由 AppLinksService 回落缓存/默认。
+  Future<List<AppLink>?> fetchAppLinks() async {
+    try {
+      final res = await _get('/api/app/links.json');
+      if (res.statusCode != 200) return null;
+      final b = jsonDecode(res.body) as Map<String, dynamic>;
+      final raw = b['links'] as List?;
+      if (raw == null || raw.isEmpty) return null;
+      return [
+        for (final e in raw)
+          AppLink.fromJson((e as Map).cast<String, dynamic>())
+      ]..removeWhere((l) => l.url.isEmpty || l.label.isEmpty);
     } catch (_) {
       return null;
     }

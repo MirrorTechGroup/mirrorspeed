@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../brand.dart';
 import '../env.dart';
@@ -27,15 +28,18 @@ class _AdTimeStripState extends State<AdTimeStrip> {
   Timer? _rewardTimer;
 
   @override
-  void initState() { super.initState(); AdService.instance.warmUp(); }
+  void initState() { super.initState(); if (adsSupported) AdService.instance.warmUp(); }
   @override
   void dispose() { _rewardTimer?.cancel(); super.dispose(); }
 
   String _fmt(int s) =>
       '${(s ~/ 60).toString().padLeft(2, '0')}:${(s % 60).toString().padLeft(2, '0')}';
 
+  // 桌面端无广告 SDK → 金色按钮改为「升级」跳会员页。
+  void _upgrade() => context.go('/vip');
+
   Future<void> _watchAd() async {
-    if (_busy) return;
+    if (_busy || !adsSupported) return;
     final vpn = context.read<VpnProvider>();
     final shared = context.read<SharedNodeProvider>();
     final messenger = ScaffoldMessenger.of(context);
@@ -101,17 +105,21 @@ class _AdTimeStripState extends State<AdTimeStrip> {
               child: Text(tr('已到账', 'Added'),
                 style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: ms.accentOn)))
           : GestureDetector(
-              onTap: _busy ? null : _watchAd,
+              onTap: _busy ? null : (adsSupported ? _watchAd : _upgrade),
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
                 decoration: BoxDecoration(
                   gradient: const LinearGradient(colors: kGoldGrad),
                   borderRadius: BorderRadius.circular(12)),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(_busy ? Icons.hourglass_top_rounded : Icons.play_arrow_rounded,
+                  Icon(
+                    !adsSupported ? Icons.workspace_premium_rounded
+                      : _busy ? Icons.hourglass_top_rounded : Icons.play_arrow_rounded,
                     size: 13, color: kGoldInk),
                   const SizedBox(width: 4),
-                  Text(_busy ? tr('播放中…', 'Playing…')
+                  Text(
+                    !adsSupported ? tr('升级', 'Upgrade')
+                      : _busy ? tr('播放中…', 'Playing…')
                             : tr('+$kAdRewardMinutes 分钟', '+$kAdRewardMinutes min'),
                     style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800,
                       color: kGoldInk)),

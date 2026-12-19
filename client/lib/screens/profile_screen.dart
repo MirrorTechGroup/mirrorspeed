@@ -11,12 +11,15 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../providers/auth_provider.dart';
 import '../providers/vpn_provider.dart';
 import '../services/api_service.dart';
 import '../services/ad_service.dart';
+import '../services/app_links_service.dart';
 import '../services/free_node_service.dart';
+import '../models/app_link.dart';
 import '../brand.dart';
 import '../theme.dart';
 import '../version.dart';
@@ -130,6 +133,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   expiresAt: auth.subExpiresAt,
                   deviceCount: auth.configs.length,
                   deviceMax: isPaid ? 8 : 4,
+                  onDelete: () => _confirmDeleteAccount(context),
                 ),
               ]),
 
@@ -308,38 +312,29 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
               const SizedBox(height: 10),
 
-              // ── 退出程序（断开 VPN 并退出，从原右上角迁移至此）──────
-              SizedBox(
-                width: double.infinity,
-                child: TextButton.icon(
-                  onPressed: () => _confirmExitApp(context),
-                  style: TextButton.styleFrom(
-                    foregroundColor: msNow.textSecondary,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                  ),
-                  icon:  const Icon(Icons.power_settings_new_rounded, size: 18),
-                  label: Text(tr('退出程序', 'Exit app'),
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+              // ── 退出程序（断开 VPN 并退出）：与退出登录同款卡片条，
+              // 用次要色而非红色（退出程序不是危险操作）。
+              GestureDetector(
+                onTap: () => _confirmExitApp(context),
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  decoration: msNow.cardDeco(r: 18),
+                  child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    Icon(Icons.power_settings_new_rounded, size: 18,
+                      color: msNow.textSecondary),
+                    const SizedBox(width: 6),
+                    Text(tr('退出程序', 'Exit app'),
+                      style: TextStyle(color: msNow.textSecondary, fontSize: 14,
+                        fontWeight: FontWeight.w600)),
+                  ]),
                 ),
               ),
 
-              const SizedBox(height: 10),
+              const SizedBox(height: 16),
 
-              // ── 删除账号 ────────────────────────────────────
-              // App Store 审核指南 5.1.1(v)：支持注册就必须在 App 内提供删除账号。
-              // 只给网页链接会被拒；入口做得克制（纯文字、最弱视觉权重）但必须可达。
-              SizedBox(
-                width: double.infinity,
-                child: TextButton(
-                  onPressed: () => _confirmDeleteAccount(context),
-                  style: TextButton.styleFrom(
-                    foregroundColor: msNow.textSecondary,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                  ),
-                  child: Text(tr('删除账号', 'Delete account'),
-                    style: const TextStyle(fontSize: 14, decoration: TextDecoration.underline)),
-                ),
-              ),
+              // ── 相关资源：portal /api/app/links.json 下发，按版本固化 ──
+              const _ResourcesSection(),
 
               const SizedBox(height: 24),
 
@@ -599,11 +594,13 @@ class _AvatarRow extends StatelessWidget {
   }
 }
 
-// ── 账号卡底部双栏（.mrow：到期 | 设备）─────────────────────────────
+// ── 账号卡底部三栏（.mrow：到期 | 设备 | 删除账号）────────────────────
 class _MetaRow extends StatelessWidget {
   final DateTime? expiresAt;
   final int deviceCount, deviceMax;
-  const _MetaRow({required this.expiresAt, required this.deviceCount, required this.deviceMax});
+  final VoidCallback onDelete;   // 删除账号确认流程（宿主传入）
+  const _MetaRow({required this.expiresAt, required this.deviceCount,
+    required this.deviceMax, required this.onDelete});
 
   @override
   Widget build(BuildContext context) {
@@ -626,6 +623,20 @@ class _MetaRow extends StatelessWidget {
         cell(tr('到期', 'Expires'), expiry),
         Container(width: 1, height: 30, color: ms.divider),
         cell(tr('设备', 'Devices'), '$deviceCount / $deviceMax'),
+        Container(width: 1, height: 30, color: ms.divider),
+        // 删除账号（App Store 5.1.1(v) 要求 App 内入口可达）：第三格，红字。
+        Expanded(child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onDelete,
+          child: Column(children: [
+            Text(tr('账号', 'Account'),
+              style: TextStyle(fontSize: 10.5, color: ms.textSecondary)),
+            const SizedBox(height: 4),
+            Text(tr('删除账号', 'Delete'),
+              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700,
+                color: kDanger)),
+          ]),
+        )),
       ]),
     );
   }
@@ -636,6 +647,78 @@ Widget _liIcon(IconData icon) => Container(
   width: 30, height: 30, alignment: Alignment.center,
   decoration: BoxDecoration(color: msNow.card2, borderRadius: BorderRadius.circular(10)),
   child: Icon(icon, size: 16, color: msNow.textMuted));
+
+// ── 相关资源（portal /api/app/links.json 下发，AppLinksService 按版本固化）──
+// 图标：github/telegram/x 用打包的 SVG（白图→染成 mut 色）；airlane/poolvip 及
+// 服务端新增的未知 key 用 Material 图标兜底，保证不下发新 App 也能渲染。
+class _ResourcesSection extends StatefulWidget {
+  const _ResourcesSection();
+  @override State<_ResourcesSection> createState() => _ResourcesSectionState();
+}
+
+class _ResourcesSectionState extends State<_ResourcesSection> {
+  List<AppLink> _links = AppLinksService.instance.links;
+
+  @override
+  void initState() {
+    super.initState();
+    AppLinksService.instance.load().then((l) {
+      if (mounted) setState(() => _links = l);
+    });
+  }
+
+  static const _svgKeys = {'github', 'telegram', 'x'};
+  static const _fallbackIcons = <String, IconData>{
+    'airlane': Icons.cloud_outlined,
+    'poolvip': Icons.diamond_outlined,
+  };
+
+  Widget _icon(AppLink l) {
+    if (_svgKeys.contains(l.key)) {
+      return SvgPicture.asset('assets/icon/${l.key}.svg', width: 20, height: 20,
+        colorFilter: ColorFilter.mode(msNow.textMuted, BlendMode.srcIn));
+    }
+    return Icon(_fallbackIcons[l.key] ?? Icons.link_rounded,
+      size: 20, color: msNow.textMuted);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ms = context.ms;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Padding(
+        padding: const EdgeInsets.only(left: 6, bottom: 8),
+        child: Text(tr('相关资源', 'Resources'),
+          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700,
+            color: ms.textSecondary.withOpacity(0.5))),
+      ),
+      Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 14),
+        decoration: msNow.cardDeco(r: 18),
+        child: Row(children: [
+          for (final l in _links)
+            Expanded(child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => launchUrl(Uri.parse(l.url),
+                mode: LaunchMode.externalApplication),
+              child: Column(children: [
+                Container(
+                  width: 38, height: 38, alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: ms.card2, borderRadius: BorderRadius.circular(12)),
+                  child: _icon(l)),
+                const SizedBox(height: 6),
+                Text(l.label,
+                  style: TextStyle(fontSize: 10, color: ms.textSecondary),
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
+              ]),
+            )),
+        ]),
+      ),
+    ]);
+  }
+}
 
 // ── 信息行 ────────────────────────────────────────────────────
 class _InfoRow extends StatelessWidget {
