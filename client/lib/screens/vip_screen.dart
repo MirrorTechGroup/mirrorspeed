@@ -453,14 +453,19 @@ class _VipScreenState extends State<VipScreen> {
       const SizedBox(height: 8),
       Center(child: Text.rich(TextSpan(children: [
         TextSpan(text: tr('开通即同意 ', 'By subscribing you agree to the '),
-          style: TextStyle(fontSize: 10.5, color: ms.textMuted)),
+          style: TextStyle(fontSize: 11.5, color: ms.textMuted)),
         WidgetSpan(child: GestureDetector(
           onTap: () => launchUrl(Uri.parse(_kTermsUrl), mode: LaunchMode.externalApplication),
           child: Text(tr('会员服务协议', 'Membership Terms'),
-            style: TextStyle(fontSize: 10.5, color: ms.textSecondary,
+            style: TextStyle(fontSize: 11.5, color: ms.textSecondary,
               decoration: TextDecoration.underline)))),
-        TextSpan(text: tr(' · 不自动续费', ' · no auto-renewal'),
-          style: TextStyle(fontSize: 10.5, color: ms.textMuted)),
+        TextSpan(text: tr(' · 没有找到您的支付方式？请到', " · Can't find your payment method? "),
+          style: TextStyle(fontSize: 11.5, color: ms.textMuted)),
+        WidgetSpan(child: GestureDetector(
+          onTap: () => openPortal('/dashboard/billing'),
+          child: Text(tr('官网支付', 'pay on our website'),
+            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: ms.brand,
+              decoration: TextDecoration.underline)))),
       ]))),
     ];
   }

@@ -1,12 +1,13 @@
 import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'l10n/strings.dart';
 
-/// 语言覆盖：用户在首页语言胶囊手动切换 zh/en（不跟随系统）；未设置则跟随设备。
+/// 语言覆盖：用户在设置里手动选语言（不跟随系统）；未设置则跟随设备。
 /// 切换后 App 顶层 Consumer 重建 → 全局 tr()/Brand 重新求值。
 class LocaleController extends ChangeNotifier {
-  static const _kKey = 'lang_override';   // 'zh' | 'en' | null(跟随系统)
-  static String? _override;               // 供 Brand.isZh 同步读取
+  static const _kKey = 'lang_override';   // 'zh' | 'en' | 'ru' | 'es' | 'fr' | 'fa' | null(跟随系统)
+  static String? _override;               // 供 Brand.lang 同步读取
   String? get override => _override;
 
   Future<void> load() async {
@@ -25,7 +26,7 @@ class LocaleController extends ChangeNotifier {
     } catch (_) {}
   }
 
-  /// 设置语言：null=跟随系统 / 'zh'=中文 / 'en'=English。切换后顶层 Consumer 重建。
+  /// 设置语言：null=跟随系统 / 任一支持的语言码。切换后顶层 Consumer 重建。
   Future<void> setOverride(String? v) async {
     _override = v;
     notifyListeners();
@@ -51,13 +52,24 @@ class LocaleController extends ChangeNotifier {
 class Brand {
   Brand._();
 
-  /// 当前是否中文：优先用户手动覆盖（LocaleController），否则跟随设备语言。
-  static bool get isZh {
+  /// 支持的语言码（'zh'/'en' + kL10n 里有译文的语言）。
+  static const supportedLangs = ['zh', 'en', 'ru', 'es', 'fr', 'fa'];
+
+  /// 当前语言码：优先用户覆盖（LocaleController），否则跟随设备语言；
+  /// 设备语言不在支持列表时回落 'en'。
+  static String get lang {
     final o = LocaleController._override;
-    if (o == 'zh') return true;
-    if (o == 'en') return false;
-    return PlatformDispatcher.instance.locale.languageCode.toLowerCase() == 'zh';
+    if (o != null && supportedLangs.contains(o)) return o;
+    final d = PlatformDispatcher.instance.locale.languageCode.toLowerCase();
+    return supportedLangs.contains(d) ? d : 'en';
   }
+
+  /// 当前是否中文（= lang == 'zh'）。注意：合规/功能门控请继续用本 getter，
+  /// 只有文案才应该走 tr()。
+  static bool get isZh => lang == 'zh';
+
+  /// 波斯语 RTL：fa 下界面应镜像。
+  static bool get isRtl => lang == 'fa';
 
   /// App 内显示的产品名称。
   static String get appName => isZh ? '镜速加速器' : 'MirrorSpeed VPN';
@@ -71,6 +83,84 @@ class Brand {
   static bool get showSmartRouting => true;
 }
 
-/// 轻量本地化：中文设备返回中文，其它一律英文（合规：非中文环境纯英语）。
-/// 用法：`tr('已连接', 'Connected')`。
-String tr(String zh, String en) => Brand.isZh ? zh : en;
+/// 轻量本地化：`tr('已连接', 'Connected')`。
+/// zh→zh；en→en；其它语言按英文字符串查 kL10n，查不到回落英文。
+/// 含 $var 插值的 key 按模板匹配并把运行值回填进译文占位符。
+String tr(String zh, String en) {
+  final l = Brand.lang;
+  if (l == 'zh') return zh;
+  if (l == 'en') return en;
+  final hit = kL10n[en]?[l];
+  if (hit != null) return hit;
+  // 模板匹配：key 里带 $x/${x} 的按占位符正则比对运行串，命中则回填译文占位符。
+  for (final t in _templates) {
+    final m = t.key.matchAsPrefix(en);
+    if (m != null) {
+      final v = t.value[l];
+      return v == null ? en : _fill(v, m);
+    }
+  }
+  return en;
+}
+
+final _ident = RegExp(r'[A-Za-z0-9_]');
+
+// 懒建模板正则表：kL10n 中含 '$' 的 key → (regex, 该 key 的译文 map)。
+final List<MapEntry<RegExp, Map<String, String>>> _templates = [
+  for (final e in kL10n.entries)
+    if (e.key.contains(r'$')) MapEntry(_tmplRe(e.key), e.value),
+];
+
+// "Your version is outdated. Please update to v$version to continue." →
+// ^Your\ version\ ...\ v(.+?)\ to\ continue\.$（每个 $x/${x} → 捕获组）
+RegExp _tmplRe(String k) {
+  final b = StringBuffer('^');
+  var i = 0;
+  while (i < k.length) {
+    if (k[i] == r'$') {
+      if (i + 1 < k.length && k[i + 1] == '{') {
+        final j = k.indexOf('}', i + 2);
+        b.write('(.+?)');
+        i = j < 0 ? k.length : j + 1;
+      } else {
+        var j = i + 1;
+        while (j < k.length && _ident.hasMatch(k[j])) j++;
+        b.write('(.+?)');
+        i = j;
+      }
+    } else {
+      b.write(RegExp.escape(k[i]));
+      i++;
+    }
+  }
+  b.write(r'$');
+  return RegExp(b.toString());
+}
+
+// 把译文中第 N 个占位符替换为匹配到的第 N 个捕获组。
+String _fill(String tmpl, Match m) {
+  final b = StringBuffer();
+  var i = 0, n = 0;
+  while (i < tmpl.length) {
+    if (tmpl[i] == r'$') {
+      String? val;
+      int next;
+      if (i + 1 < tmpl.length && tmpl[i + 1] == '{') {
+        final j = tmpl.indexOf('}', i + 2);
+        next = j < 0 ? tmpl.length : j + 1;
+      } else {
+        var j = i + 1;
+        while (j < tmpl.length && _ident.hasMatch(tmpl[j])) j++;
+        next = j;
+      }
+      n++;
+      if (n <= m.groupCount) val = m.group(n);
+      b.write(val ?? tmpl.substring(i, next));
+      i = next;
+    } else {
+      b.write(tmpl[i]);
+      i++;
+    }
+  }
+  return b.toString();
+}

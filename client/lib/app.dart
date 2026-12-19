@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'providers/auth_provider.dart';
@@ -210,10 +211,18 @@ class _MirrorSpeedAppState extends State<MirrorSpeedApp>
           routerConfig:         _router,
           scaffoldMessengerKey: rootMessengerKey,
           debugShowCheckedModeBanner: false,
+          // 多语言：locale 驱动 Material 组件本地化 + fa 时自动 RTL。
+          locale:               Locale(Brand.lang),
+          supportedLocales:     [for (final l in Brand.supportedLangs) Locale(l)],
+          localizationsDelegates: const [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
           // 切主题/语言时，用 key 强制整棵路由树重建——否则用 msNow(非响应式)取色的
           // const 子组件不会重建，出现「切一半」。key 变化即全量重刷配色/文案。
           builder: (context, child) => KeyedSubtree(
-            key: ValueKey('${theme.mode}_${Brand.isZh}'),
+            key: ValueKey('${theme.mode}_${Brand.lang}'),
             // Windows 无边框窗口：顶部叠自绘标题栏（其它平台 shrink 不占位）。
             child: Column(children: [
               const DesktopTitleBar(),

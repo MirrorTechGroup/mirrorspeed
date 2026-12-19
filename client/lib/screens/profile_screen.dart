@@ -847,21 +847,21 @@ class _DnsRegionRowState extends State<_DnsRegionRow> {
   );
 }
 
-/// 语言选择行（跟随系统 / 中文 / English），风格对齐 _DnsRegionRow。存 LocaleController。
+/// 语言选择行（跟随系统 + 六种语言），风格对齐 _DnsRegionRow。存 LocaleController。
 class _LanguageRow extends StatelessWidget {
   const _LanguageRow();
 
-  String _label(String? o) {
-    if (o == 'zh') return '中文';
-    if (o == 'en') return 'English';
-    return tr('跟随系统', 'System');
-  }
+  static const _names = {
+    'zh': '中文', 'en': 'English', 'ru': 'Русский',
+    'es': 'Español', 'fr': 'Français', 'fa': 'فارسی',
+  };
+
+  String _label(String? o) => _names[o] ?? tr('跟随系统', 'System');
 
   void _pick(BuildContext context, LocaleController lc) {
     final opts = <MapEntry<String?, String>>[
       MapEntry(null, tr('跟随系统', 'System')),
-      const MapEntry('zh', '中文'),
-      const MapEntry('en', 'English'),
+      for (final l in Brand.supportedLangs) MapEntry(l, _names[l]!),
     ];
     showModalBottomSheet(
       context: context,
