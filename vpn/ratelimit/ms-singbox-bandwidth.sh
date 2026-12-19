@@ -129,23 +129,27 @@ if [ "$SHAPE" = 1 ]; then
         && FILT_OK=1 && MODE="connmark"
     elif [ "$HAVE_CT" = 1 ]; then
         # ⚠️ 严格只挂 ip/ipv6（见上方注释）：ARP/VLAN 等非 IP 帧直接绕过 act_ct。
-        tc filter add dev "$WAN" ingress protocol ip pref 10 matchall \
-             action ct continue 2>/dev/null \
-        && tc filter add dev "$WAN" ingress protocol ipv6 pref 10 matchall \
+        # IPv6 过滤器整体可选——部分内核 protocol ipv6 挂不上（SG01 5.15 实测报
+        # "Filter with specified priority/protocol not found"），IPv6 流量即不整形，不影响 IPv4。
+        if tc filter add dev "$WAN" ingress protocol ip pref 10 matchall \
              action ct continue 2>/dev/null \
         && tc filter add dev "$WAN" ingress protocol ip pref 20 flower ct_mark 0x1 \
              action skbedit mark 0x1 \
              action mirred egress redirect dev "$IFB" 2>/dev/null \
         && tc filter add dev "$WAN" ingress protocol ip pref 20 flower ct_mark 0x2 \
              action skbedit mark 0x2 \
-             action mirred egress redirect dev "$IFB" 2>/dev/null \
-        && tc filter add dev "$WAN" ingress protocol ipv6 pref 20 flower ct_mark 0x1 \
-             action skbedit mark 0x1 \
-             action mirred egress redirect dev "$IFB" 2>/dev/null \
-        && tc filter add dev "$WAN" ingress protocol ipv6 pref 20 flower ct_mark 0x2 \
-             action skbedit mark 0x2 \
-             action mirred egress redirect dev "$IFB" 2>/dev/null \
-        && FILT_OK=1 && MODE="ct+flower(ip-only)"
+             action mirred egress redirect dev "$IFB" 2>/dev/null; then
+            FILT_OK=1; MODE="ct+flower(ip-only)"
+            if tc filter add dev "$WAN" ingress protocol ipv6 pref 10 matchall \
+                 action ct continue 2>/dev/null; then
+                tc filter add dev "$WAN" ingress protocol ipv6 pref 20 flower ct_mark 0x1 \
+                     action skbedit mark 0x1 \
+                     action mirred egress redirect dev "$IFB" 2>/dev/null || true
+                tc filter add dev "$WAN" ingress protocol ipv6 pref 20 flower ct_mark 0x2 \
+                     action skbedit mark 0x2 \
+                     action mirred egress redirect dev "$IFB" 2>/dev/null || true
+            fi
+        fi
     fi
 fi
 if [ "$FILT_OK" = 1 ]; then
