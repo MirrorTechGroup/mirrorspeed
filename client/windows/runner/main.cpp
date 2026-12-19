@@ -1,6 +1,7 @@
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
+#include <sddl.h>
 #include <string>
 
 #include "flutter_window.h"
@@ -50,6 +51,22 @@ static const wchar_t* kMutexName   = L"MirrorSpeedVPN_SingleInstance";
 static const wchar_t* kWindowClass = L"FLUTTER_RUNNER_WIN32_WINDOW";
 static const wchar_t* kWindowTitle = L"MirrorSpeed VPN";
 
+// 跨完整性级别(IL)可用的 mutex 安全描述符。
+// exe manifest 是 requireAdministrator，正常启动=高 IL；但经 CreateProcess
+// （非 ShellExecute，如终端里直接敲命令/脚本拉起）启动时按父进程令牌运行=
+// 中低 IL。默认 ACL 下高 IL 进程建的 mutex，低 IL 进程 CreateMutexW 会得到
+// ERROR_ACCESS_DENIED（不是 ALREADY_EXISTS）→ 漏过单实例检查开出第二个窗口。
+// 加低完整性标签(ML NW LW)+全员访问，任何 IL 都能命中去重。
+static PSECURITY_DESCRIPTOR MutexSd() {
+  static PSECURITY_DESCRIPTOR sd = [] {
+    PSECURITY_DESCRIPTOR p = nullptr;
+    ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        L"D:(A;;GA;;;WD)S:(ML;;NW;;;LW)", SDDL_REVISION_1, &p, nullptr);
+    return p;
+  }();
+  return sd;
+}
+
 // APPLINK_MSG_ID must match the value in app_links_plugin.h: (WM_USER + 2)
 static const ULONG_PTR kAppLinkMsgId = WM_USER + 2;
 
@@ -95,8 +112,13 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   }
 
   // Single-instance: a 2nd launch never opens a 2nd window.
-  HANDLE mutex = CreateMutexW(nullptr, TRUE, kMutexName);
-  if (GetLastError() == ERROR_ALREADY_EXISTS) {
+  SECURITY_ATTRIBUTES mutexSa{sizeof(mutexSa), MutexSd(), FALSE};
+  HANDLE mutex = CreateMutexW(&mutexSa, TRUE, kMutexName);
+  const DWORD mutexErr = GetLastError();
+  if ((mutex && mutexErr == ERROR_ALREADY_EXISTS) ||
+      (!mutex && mutexErr == ERROR_ACCESS_DENIED)) {
+    // ACCESS_DENIED：同名 mutex 被更高 IL 的已运行实例持有（旧包建的 mutex
+    // 没带宽松 SD）——同样说明已有实例在跑，照常退出。
     if (!deep_link_url.empty()) {
       // OAuth/deep-link launch → hand the URL to the running instance.
       ForwardToExistingInstance(deep_link_url);

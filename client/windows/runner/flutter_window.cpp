@@ -72,6 +72,10 @@ bool FlutterWindow::OnCreate() {
   // window is shown. It is a no-op if the first frame hasn't completed yet.
   flutter_controller_->ForceRedraw();
 
+  // UIPI 默认拦截低完整性级别进程向高 IL 窗口投递的消息。放行 WM_COPYDATA，
+  // 否则 OAuth 回调唤起的低 IL 第二实例无法把 deep link 交给本窗口。
+  ChangeWindowMessageFilterEx(GetHandle(), WM_COPYDATA, MSGFLT_ALLOW, nullptr);
+
   AddTrayIcon(GetHandle());   // 托盘常驻
   // 托盘菜单控制器：挂到 Flutter 引擎的 messenger 上，接收 Dart 推送的状态。
   tray_ = std::make_unique<TrayController>(
