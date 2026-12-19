@@ -795,6 +795,8 @@ class _DnsRegionRowState extends State<_DnsRegionRow> {
   void _pick(BuildContext context) {
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
+      useRootNavigator: true,
       backgroundColor: msNow.card,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
@@ -806,21 +808,27 @@ class _DnsRegionRowState extends State<_DnsRegionRow> {
               child: Text(tr('DNS 方案', 'DNS scheme'),
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
           ),
-          for (final r in DnsRegion.values)
-            ListTile(
-              leading: Icon(
-                r == _r ? Icons.radio_button_checked : Icons.radio_button_unchecked,
-                color: r == _r ? msNow.brand : msNow.textMuted, size: 22),
-              title: Text(_label(r),
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-              subtitle: Text(_desc(r),
-                style: TextStyle(fontSize: 12, color: msNow.textSecondary.withOpacity(0.45))),
-              onTap: () async {
-                Navigator.pop(ctx);
-                await DnsRegionStore.save(r);
-                if (mounted) setState(() => _r = r);
-              },
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                for (final r in DnsRegion.values)
+                  ListTile(
+                    leading: Icon(
+                      r == _r ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                      color: r == _r ? msNow.brand : msNow.textMuted, size: 22),
+                    title: Text(_label(r),
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                    subtitle: Text(_desc(r),
+                      style: TextStyle(fontSize: 12, color: msNow.textSecondary.withOpacity(0.45))),
+                    onTap: () async {
+                      Navigator.pop(ctx);
+                      await DnsRegionStore.save(r);
+                      if (mounted) setState(() => _r = r);
+                    },
+                  ),
+              ]),
             ),
+          ),
           const SizedBox(height: 8),
         ]),
       ),
@@ -865,6 +873,8 @@ class _LanguageRow extends StatelessWidget {
     ];
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
+      useRootNavigator: true,
       backgroundColor: msNow.card,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
@@ -876,18 +886,24 @@ class _LanguageRow extends StatelessWidget {
               child: Text(tr('语言', 'Language'),
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
           ),
-          for (final e in opts)
-            ListTile(
-              leading: Icon(
-                e.key == lc.override ? Icons.radio_button_checked : Icons.radio_button_unchecked,
-                color: e.key == lc.override ? msNow.brand : msNow.textMuted, size: 22),
-              title: Text(e.value,
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-              onTap: () async {
-                Navigator.pop(ctx);
-                await lc.setOverride(e.key);
-              },
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                for (final e in opts)
+                  ListTile(
+                    leading: Icon(
+                      e.key == lc.override ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                      color: e.key == lc.override ? msNow.brand : msNow.textMuted, size: 22),
+                    title: Text(e.value,
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                    onTap: () async {
+                      Navigator.pop(ctx);
+                      await lc.setOverride(e.key);
+                    },
+                  ),
+              ]),
             ),
+          ),
           const SizedBox(height: 8),
         ]),
       ),
@@ -933,6 +949,8 @@ class _ConnModeRow extends StatelessWidget {
   void _pick(BuildContext context) {
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
+      useRootNavigator: true,
       backgroundColor: msNow.card,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
@@ -944,17 +962,23 @@ class _ConnModeRow extends StatelessWidget {
               child: Text(tr('连接模式', 'Connection mode'),
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
           ),
-          for (final m in ConnMode.values)
-            ListTile(
-              leading: Icon(
-                m == vpn.connMode ? Icons.radio_button_checked : Icons.radio_button_unchecked,
-                color: m == vpn.connMode ? msNow.brand : msNow.textMuted, size: 22),
-              title: Text(vpn.connModeLabel(m, Brand.isZh),
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-              subtitle: Text(_desc(m),
-                style: TextStyle(fontSize: 12, color: msNow.textSecondary.withOpacity(0.45))),
-              onTap: () { Navigator.pop(ctx); vpn.setConnMode(m); },
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                for (final m in ConnMode.values)
+                  ListTile(
+                    leading: Icon(
+                      m == vpn.connMode ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                      color: m == vpn.connMode ? msNow.brand : msNow.textMuted, size: 22),
+                    title: Text(vpn.connModeLabel(m, Brand.isZh),
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                    subtitle: Text(_desc(m),
+                      style: TextStyle(fontSize: 12, color: msNow.textSecondary.withOpacity(0.45))),
+                    onTap: () { Navigator.pop(ctx); vpn.setConnMode(m); },
+                  ),
+              ]),
             ),
+          ),
           const SizedBox(height: 8),
         ]),
       ),

@@ -171,6 +171,8 @@ class _DnsRegionRowState extends State<DnsRegionRow> {
   Future<void> _choose() async {
     final sel = await showModalBottomSheet<DnsRegion>(
       context: context,
+      isScrollControlled: true,
+      useRootNavigator: true,
       backgroundColor: msNow.card,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
@@ -179,13 +181,19 @@ class _DnsRegionRowState extends State<DnsRegionRow> {
           child: Align(alignment: Alignment.centerLeft,
             child: Text(tr('DNS 方案', 'DNS scheme'),
               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)))),
-        for (final r in DnsRegion.values)
-          ListTile(
-            title: Text(_label(r)),
-            subtitle: Text(_desc(r), style: const TextStyle(fontSize: 11)),
-            trailing: _r == r ? Icon(Icons.check_rounded, color: msNow.accentOn) : null,
-            onTap: () => Navigator.pop(ctx, r),
+        Flexible(
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              for (final r in DnsRegion.values)
+                ListTile(
+                  title: Text(_label(r)),
+                  subtitle: Text(_desc(r), style: const TextStyle(fontSize: 11)),
+                  trailing: _r == r ? Icon(Icons.check_rounded, color: msNow.accentOn) : null,
+                  onTap: () => Navigator.pop(ctx, r),
+                ),
+            ]),
           ),
+        ),
         const SizedBox(height: 8),
       ])),
     );
