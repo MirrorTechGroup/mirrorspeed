@@ -26,7 +26,8 @@ const DEFAULT_FORCE_PROXY_DOMAINS = [
 const DEFAULT_FREE_SUB = {
   // 裸 IP 优先：域名被 ICP 备案拦截(带域名访问 403/302)，裸 IP 直连正常。
   // 域名保留末位待备案通过后自动可用。换 IP 改本配置(或 app_config.free_sub)即可。
-  hosts:        ['http://8.133.208.44:10611', 'http://106.52.220.196:10611', 'http://freenodes.mirrorspeed.com:10611'],
+  // 新源（主）：https://sub.aioath.fans:8443，境内外分区路径一致；旧裸 IP 源保留作后备。
+  hosts:        ['https://sub.aioath.fans:8443', 'http://8.133.208.44:10611', 'http://106.52.220.196:10611', 'http://freenodes.mirrorspeed.com:10611'],
   cn_prefix:    'cn',
   noncn_prefix: 'noncn',
   top_file:     'clash_top50_geo.yaml',

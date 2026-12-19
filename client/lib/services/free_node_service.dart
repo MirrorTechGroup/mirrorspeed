@@ -26,7 +26,8 @@ class FreeNodeService {
   // （带域名 Host 访问返 403/302），裸 IP 直连正常。域名保留在末位，待备案通过
   // 后自动可用。线上轮换 IP 改后端 app_config.free_sub.hosts 即可，无需发版。
   static const List<String> _defHosts = [
-    'http://8.133.208.44:10611',
+    'https://sub.aioath.fans:8443',          // 新源（主）：境内外分区路径一致，https 免明文白名单
+    'http://8.133.208.44:10611',             // ↓ 旧源（后备，主源故障时依次兜底）
     'http://106.52.220.196:10611',
     'http://freenodes.mirrorspeed.com:10611',
   ];
