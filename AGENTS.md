@@ -84,14 +84,17 @@ sing-box。后端按 `vpn_servers.awg_enabled`/`sb_enabled` 下发：sb 节点�
 
 **限速（唯一方案 = TC+HTB，`vpn/ratelimit/ms-singbox-bandwidth.sh`）**：
 sing-box route 按 `auth_user` 打 `routing_mark`（free=1/paid=2，vpn-api `_sync_tier_routing` 维护）
-→ nft `inet msbw` 存 connmark → WAN clsact ingress：**`matchall action ct`（act_ct 先把
-conntrack 条目挂上 skb，见 §7）** → `flower ct_mark` 命中 → `skbedit` 重打 skb mark →
-`mirred` 绕 `ifb0` HTB 整形。**限速值从 DB 读**（Supabase RPC `get_ratelimit_config`，
+→ nft `inet msbw` 存 connmark → WAN clsact ingress 双链：
+**主=`matchall action connmark`（自带 conntrack 表查询，恢复 connmark→skb mark）+ `mirred`→ifb0**
+（未打标流量也绕行但落 default 类=不限速）；
+**备选（act_connmark 缺失内核，SG01/ES01）= `protocol ip [+ipv6] matchall action ct`
+→ `flower ct_mark` → `skbedit` mark → `mirred`→ifb0**（⚠️ 只许挂 ip/ipv6 过滤器，
+`protocol all` 的 act_ct 会杀 ARP/VLAN 帧 → 邻居表饿死 → 整机断网，见 §7.14）。
+→ ifb0 HTB 整形。**限速值从 DB 读**（Supabase RPC `get_ratelimit_config`，
 app_config `ratelimit_*_mbit`，mbit≤0=不限速），优先级 DB→上次缓存→`bandwidth.env`→默认。
-粒度=**整档共享桶**（非每用户）、**只限下行**。未打标流量不匹配 flower → 直通不绕 ifb0。
+粒度=**整档共享桶**（非每用户）、**只限下行**。
 `ms-singbox-bandwidth.timer` 每 5min 重跑：自愈（nftables `flush ruleset` 会清掉 msbw 表）+ 拉 DB 新值。
-fail-open：`act_ct`/`act_connmark` 都缺则全档不限速（act_connmark 在部分 5.15 内核静默 EINVAL——
-SG01/ES01 踩过，act_ct 正常）。
+fail-open：`act_connmark`/`act_ct` 都缺则全档不限速（act_connmark 在部分 5.15 内核静默 EINVAL——SG01/ES01）。
 
 **Reality 占 443 + nginx 回落**（`NGINX_FALLBACK=1`）：nginx 从公网 443 挪到 `127.0.0.1:8080`，
 Reality 占 443 并把「非 Reality 流量」（老客户端健康探测 / wstunnel 强力 / 普通 HTTPS）透明回落给
@@ -238,11 +241,13 @@ SUPABASE_SERVICE_KEY='<service_role>' bash vpn/11-sync-servers-setup.sh
     skb `_nfct` 为空；flower 的 `ct_*` 只读 `_nfct` 指针、**不查表**。症状：规则装得上、
     计数器永远 0、限速静默失效。`act_connmark` 自带表查询能工作，但它**在部分 5.15 内核
     `finit_module` 静默 EINVAL**（vermagic/文件均正常、零 dmesg——供应商缺陷）。
-    **⚠️ 曾尝试用 `act_ct` 前置挂 conntrack 来救 ct_mark → 部署后 1~17min 内
-    US01/us02/SG01/DE02/HK01 五台节点全网断联**（所有 TCP 端口死、需机房控制台恢复，
-    2026-12-19 事故）——`act_ct` 会对入包跑 `nf_conntrack_in`+drop 路径，
-    **永远不要用 act_ct**。最终形态 = `matchall action connmark + mirred`（跑过多天的证明配置），
-    connmark 缺失的内核直接 fail-open。验证：`python3` socket `SO_MARK=1/2` 发包 →
+    **⚠️ `protocol all` + act_ct = 杀机**（2026-12-19 事故，1~17min 延迟发作、需机房控制台）：
+    `tcf_ct_skb_nf_family` 只认 IPv4/IPv6，ARP/VLAN/LLDP 等一切非 IP 以太帧走 `goto drop`
+    → ARP 应答被杀 → 网关邻居表饿死 → 全端口 L2 断网（死亡延迟=ARP 缓存余量，故无规律）。
+    US01/us02/SG01/DE02/HK01 五台实踩下线。**act_ct 只允许挂在 `protocol ip`/`protocol ipv6`
+    过滤器上**（非 IP 帧不进 action，drop 路径无执行机会）——脚本现以此形态作为
+    act_connmark 缺失内核（SG01/ES01）的备选链，SG01 实测端到端命中且稳定存活。
+    验证：`python3` socket `SO_MARK=36`（⚠️ 不是 25——25 是 SO_BINDTODEVICE）发包 →
     `tc -s filter/class` 计数应涨；`conntrack` CLI 部分节点未装，`apt install conntrack`。
 15. **限速 fail-open 是静默的**：msbw 表被 `flush ruleset` 清掉 / tc 结构缺失时，
     限速放开但监控看不出来，只有带宽爆才发现 → timer 每 5min 自愈；长期解 = `/node/snapshot`
