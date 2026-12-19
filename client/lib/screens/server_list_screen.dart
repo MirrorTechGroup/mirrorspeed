@@ -49,8 +49,14 @@ class _ServerListScreenState extends State<ServerListScreen> {
       // 初次只测 1 轮(每节点并行、2s 超时)→ 列表秒出；之后 30s 定时刷新(也 1 轮)再精修。
       context.read<VpnProvider>().measureLatencies(servers, rounds: 1);
       // 列表打开即后台批量预热：在所有节点上提前建好 peer，点哪个都即时连。
+      // 成功后把全部节点记入"本会话已下发"——连接时跳过阻塞式 ensurePeer（后台仍补发）。
       if (auth.isLoggedIn) {
-        ApiService.instance.ensurePeer();   // serverIds 省略 = 全部活跃节点
+        ApiService.instance.ensurePeer().then((ok) {
+          if (ok && mounted) {
+            context.read<VpnProvider>()
+                .markServersEnsured(servers.map((s) => s.id));
+          }
+        });
       }
     });
     // 延迟每 30 秒自动刷新一次（顶部仍保留手动刷新按钮）。

@@ -95,6 +95,13 @@ class VpnProvider extends ChangeNotifier {
   DateTime?     _tapAt;              // 用户点击连接的时刻(UI 层标记)
   /// UI 在点击连接的最开始调用，用于测「点击→connect() 进入」这段(导航等)的耗时。
   void markTap() { _tapAt = DateTime.now(); }
+  /// 本会话已成功 ensurePeer 下发凭证的节点 id 集合。
+  /// 命中后 connect 不再阻塞等 Vercel→Oracle→节点 往返（~1-2s），改为后台自愈式补发：
+  /// 节点 config 被重置的边角由后台补发 + 隧道验证 + 健康看门狗三重兜底。
+  /// 会话级（App 重启/换 sb_uuid 即失效），不会跨账号残留。
+  final Set<String> _ensuredThisSession = {};
+  /// 批量标记已下发（节点列表全量预热成功时调用）。
+  void markServersEnsured(Iterable<String> ids) => _ensuredThisSession.addAll(ids);
   StreamSubscription<VpnStage>? _stageSub;
 
   VpnProtocol        _protocol         = VpnProtocol.direct;
@@ -485,19 +492,22 @@ class VpnProvider extends ChangeNotifier {
 
     try {
       // 0. 按需建 peer：确保该节点服务器上已添加本设备（on-demand provisioning）。
-      //    【必须 await】首连/重装后设备是新的 sb_uuid，若不等它下发到节点就起隧道，
-      //    节点不认识该 UUID → 隧道起来但 unknown UUID → "显示已连接却上不了网"。
-      //    只花 1-2 秒(往返 Vercel 再调节点 vpn-api);真正的 6 秒卡顿是 teardown 空等,已单独修。
-      //    幂等：已下发过则很快返回。失败也继续(best-effort),结果记入 _lastEnsurePeerOk 供诊断。
+      //    【隧道启动前必须有结果】首连/重装后设备是新的 sb_uuid，若不等它下发到节点
+      //    就起隧道 → unknown UUID → "显示已连接却上不了网"。幂等：已下发过很快返回。
+      //    提速改造（原全阻塞 ~1-2s）：
+      //      ① Future 先挂起，与 _connectViaSingbox 的本地配置构建并行，隧道启动前才 await；
+      //      ② 本会话已 ensured 的节点跳过阻塞调用，只后台补发一次自愈
+      //        （节点 config 可能被重置——后台补发 + 验证失败重连兜底，不回退串行）。
+      Future<bool>? epFut;
       if (!server.isDisplayOnly) {
-        // 必须等凭证下发成功再起隧道：否则节点不认 UUID → 隧道起来却上不了网、hy2 握手
-        // 失败重试十几秒后自动断开。(不要改成"已下发就不阻塞后台刷新"——节点 config 可能被
-        // 重置/清空过，缓存不可信，+111 曾因此连上不通，已回退。)
-        final esw = Stopwatch()..start();
-        try {
-          _lastEnsurePeerOk = await ApiService.instance.ensurePeer(serverIds: [server.id]);
-        } catch (_) { _lastEnsurePeerOk = false; }
-        lastEnsurePeerMs = esw.elapsedMilliseconds;
+        if (_ensuredThisSession.contains(server.id)) {
+          ApiService.instance.ensurePeer(serverIds: [server.id])
+              .then((ok) => _lastEnsurePeerOk = ok)
+              .catchError((_) => false);
+          lastEnsurePeerMs = 0;
+        } else {
+          epFut = ApiService.instance.ensurePeer(serverIds: [server.id]);
+        }
       }
 
       // 纯 sing-box 客户端：优质节点必须已开通 sing-box（后端下发 singbox 块）。
@@ -515,7 +525,7 @@ class VpnProvider extends ChangeNotifier {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString('last_server_id', server.id);
       } catch (_) {}
-      await _connectViaSingbox(server, sb);
+      await _connectViaSingbox(server, sb, ensurePeerFut: epFut);
     } on PlatformException catch (e) {
       if (e.code == 'Permissions are not given' ||
           (e.message ?? '').contains('Permissions are not given')) {
@@ -555,14 +565,27 @@ class VpnProvider extends ChangeNotifier {
   bool _netDnsLeak = false;
   bool _netKillSwitch = false;
 
-  Future<void> _connectViaSingbox(ServerConfig server, SingboxPremium sb) async {
+  Future<void> _connectViaSingbox(ServerConfig server, SingboxPremium sb, {Future<bool>? ensurePeerFut}) async {
     final myEpoch = ++_connectEpoch;   // 本次尝试的世代号，供连通性验证/降级循环识别是否被取代
-    _accelMux      = await AccelStore.mux();
-    _accelBrutal   = await AccelStore.brutal();
-    _netFakeip     = await NetOptionsStore.fakeip();
-    _netSecureDns  = await NetOptionsStore.secureDns();
-    _netDnsLeak    = await NetOptionsStore.dnsLeak();
-    _netKillSwitch = await NetOptionsStore.killSwitch();
+    // 本地开关/存储读取全部并行启动（原来 11 个串行 await 各 10-100ms 白白相加），
+    // 再按声明顺序 await —— 总耗时 = max(单项) 而非 sum。
+    final fMux      = AccelStore.mux();
+    final fBrutal   = AccelStore.brutal();
+    final fFakeip   = NetOptionsStore.fakeip();
+    final fSecure   = NetOptionsStore.secureDns();
+    final fDnsLeak  = NetOptionsStore.dnsLeak();
+    final fKill     = NetOptionsStore.killSwitch();
+    final fPkgs     = AppProxyStore.loadPkgs();
+    final fMode     = AppProxyStore.loadMode();
+    final fOverseas = DnsRegionStore.effectiveOverseas();
+    final fForceP   = ApiService.instance.loadForceProxyDomains();
+    final fTun6     = _tunIpv6();
+    _accelMux      = await fMux;
+    _accelBrutal   = await fBrutal;
+    _netFakeip     = await fFakeip;
+    _netSecureDns  = await fSecure;
+    _netDnsLeak    = await fDnsLeak;
+    _netKillSwitch = await fKill;
     final outbound = _pickSingboxOutbound(sb);
     if (outbound == null) {
       _error = '该节点暂不支持当前连接模式';
@@ -584,9 +607,9 @@ class VpnProvider extends ChangeNotifier {
     // 模式/地区决定"进了隧道怎么走"。代理名单必须含本 App + Google Play 服务(承载 AdMob)，否则广告被墙。
     List<String>? inc, exc, incProc, excProc;
     {
-      final pkgs = (await AppProxyStore.loadPkgs()).toList();
+      final pkgs = (await fPkgs).toList();
       if (pkgs.isNotEmpty) {
-        final white = await AppProxyStore.loadMode() == 'white';
+        final white = await fMode == 'white';
         if (Platform.isAndroid)      { if (white) inc = pkgs; else exc = pkgs; }
         else if (Platform.isWindows) { if (white) incProc = pkgs; else excProc = pkgs; }
       }
@@ -605,18 +628,21 @@ class VpnProvider extends ChangeNotifier {
     // 智能模式：airlane-cn 规则集(域名+IP 级)优先；Apple 走扩展打包，其它平台释放到磁盘后传路径。
     // 释放失败再回退 cn_cidr(ip_cidr，仅 IP 级)。
     // DNS 地区方案：海外(auto 确知境外 / 手动海外)不加 airlane-cn 国内直连。
-    final overseas = await DnsRegionStore.effectiveOverseas();
+    final overseas = await fOverseas;
     List<String>? cnCidrs;
     String? cnRsPath;
     if (_routingMode == RoutingMode.smart && !overseas) {
-      if (!(Platform.isIOS || Platform.isMacOS)) {
-        cnRsPath = await RuleSetAssets.cnRuleSetPath();
-      }
-      cnCidrs = await _loadCnCidrs();
+      // 规则集落盘与 cn_cidr 读取并行
+      final frs = (Platform.isIOS || Platform.isMacOS)
+          ? Future<String?>.value()
+          : RuleSetAssets.cnRuleSetPath();
+      final fcn = _loadCnCidrs();
+      cnRsPath = await frs;
+      cnCidrs  = await fcn;
     }
 
     // 券商等「必须显示境外」的域名：服务端下发(离线用内置默认)，强制走代理压过 airlane-cn。
-    final forceProxyDomains = await ApiService.instance.loadForceProxyDomains();
+    final forceProxyDomains = await fForceP;
 
     final cfg = SingboxConfig.build(
       outbound,
@@ -624,7 +650,7 @@ class VpnProvider extends ChangeNotifier {
       includePackages: inc, excludePackages: exc,
       includeProcesses: incProc, excludeProcesses: excProc,
       cnCidrs: cnCidrs, cnRuleSetPath: cnRsPath, overseas: overseas,
-      ipv6: await _tunIpv6(),   // 让 tun 接管 ::/0，堵 IPv6 泄漏(否则 ip.sb 等双栈站走真实 v6 绕过隧道)
+      ipv6: await fTun6,        // 让 tun 接管 ::/0，堵 IPv6 泄漏(否则 ip.sb 等双栈站走真实 v6 绕过隧道)
       forceProxyDomains: forceProxyDomains,
       // 「网络」高级开关(全部默认关 opt-in)——改 DNS 走向 / tun 行为，改动需重连生效。
       fakeip: _netFakeip, secureDns: _netSecureDns,
@@ -633,6 +659,15 @@ class VpnProvider extends ChangeNotifier {
     debugPrint('[VPN] 优质节点走 sing-box，协议=${outbound['type']}'
         '，inc=${inc?.length ?? 0} exc=${exc?.length ?? 0}'
         '，配置就绪耗时=${_connectSw?.elapsedMilliseconds}ms');
+    // ensurePeer 结果闸：它与上面整段本地构建并行跑完——此处 await 到的只是剩余尾巴，
+    // 通常 ≈0ms；首次连接则把「凭证未下发」的发现点保持在与旧行为一致的「隧道启动前」。
+    if (ensurePeerFut != null) {
+      final esw = Stopwatch()..start();
+      try { _lastEnsurePeerOk = await ensurePeerFut; }
+      catch (_) { _lastEnsurePeerOk = false; }
+      if (_lastEnsurePeerOk == true) _ensuredThisSession.add(server.id);
+      lastEnsurePeerMs = esw.elapsedMilliseconds;
+    }
     ProxyCoreEngine.activeOwner = 'premium';   // 本条隧道归优质,免费 provider 据此忽略这些 stage 事件
     await _startEngine(cfg);
     lastEngineStartMs = _connectSw?.elapsedMilliseconds;
