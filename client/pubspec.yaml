@@ -1,6 +1,6 @@
 name: mirrorspeed_vpn
 description: MirrorSpeed VPN — 高速全球加速
-version: 3.1.1+144
+version: 3.1.2+145
 publish_to: none
 
 environment:
