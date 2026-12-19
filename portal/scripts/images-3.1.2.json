@@ -1,0 +1,16 @@
+{
+  "en-US": [
+    "../client/build/play-shots/promo/promo-1-en.png",
+    "../client/build/play-shots/promo/promo-2-en.png",
+    "../client/build/play-shots/promo/promo-3-en.png",
+    "../client/build/play-shots/promo/promo-4-en.png",
+    "../client/build/play-shots/promo/promo-5-en.png"
+  ],
+  "zh-CN": [
+    "../client/build/play-shots/promo/promo-1-zh.png",
+    "../client/build/play-shots/promo/promo-2-zh.png",
+    "../client/build/play-shots/promo/promo-3-zh.png",
+    "../client/build/play-shots/promo/promo-4-zh.png",
+    "../client/build/play-shots/promo/promo-5-zh.png"
+  ]
+}

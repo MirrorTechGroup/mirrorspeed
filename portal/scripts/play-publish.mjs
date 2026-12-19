@@ -2,7 +2,9 @@
 // 用法（portal 目录下）：
 //   node scripts/play-publish.mjs --sa <服务账号JSON路径> --aab <aab路径> \
 //        [--track production] [--status draft|completed] [--notes <whatsnew.json>]
+//        [--images <images.json>]
 //   --notes：{"zh-CN":"...","en-US":"..."} 各语言发布说明（≤500字符/条）
+//   --images：{"en-US":["p1.png",...],"zh-CN":[...]} 各语言手机截图（先 deleteall 再逐张传）
 // 流程：JWT(RS256) → access_token → edits.insert → bundles.upload →
 //       tracks.update（保留现有 release，替换/新增我们的 draft）→ edits.commit
 // status=draft → Play Console 出现「草稿」版本，由人点发布；completed → 直接送审发布。
@@ -18,6 +20,9 @@ const AAB_PATH = args.aab || '../client/build/app/outputs/bundle/release/app-rel
 const TRACK = args.track || 'production'
 const STATUS = args.status || 'draft'
 const NOTES = args.notes ? JSON.parse(fs.readFileSync(args.notes, 'utf8')) : {}
+const IMAGES = args.images ? JSON.parse(fs.readFileSync(args.images, 'utf8')) : {}
+// --clone-listing en-GB=en-US：把源语言列表的 title/short/full 复制到目标语言
+const CLONE = args['clone-listing'] ? args['clone-listing'].split('=') : null
 
 const b64url = (o) => Buffer.from(JSON.stringify(o)).toString('base64url')
 
@@ -82,6 +87,35 @@ try {
   }]
   await call('PUT', `${API}/${PKG}/edits/${edit.id}/tracks/${TRACK}`, { track: TRACK, releases })
   console.log(`track '${TRACK}' → ${STATUS} release v${up.versionCode} + 保留 ${keep.length} 个现有 release`)
+
+  // 克隆商店列表（修复 "no title for language xx" —— 传截图建了新 locale 需补文本）
+  if (CLONE) {
+    const [from, to] = CLONE
+    const src = await call('GET', `${API}/${PKG}/edits/${edit.id}/listings/${from}`)
+    await call('PUT', `${API}/${PKG}/edits/${edit.id}/listings/${to}`, {
+      language: to, title: src.title,
+      shortDescription: src.shortDescription, fullDescription: src.fullDescription,
+    })
+    console.log(`  listing cloned ${from} → ${to} ("${src.title}")`)
+  }
+
+  // 各语言手机截图：先清空再逐张上传（图片是 store listing 维度，与轨道无关）
+  for (const [lang, files] of Object.entries(IMAGES)) {
+    await call('DELETE', `${API}/${PKG}/edits/${edit.id}/listings/${lang}/phoneScreenshots`)
+      .catch(e => console.log(`  (deleteall ${lang}: ${e.message.slice(0, 80)})`))
+    for (const f of files) {
+      const img = fs.readFileSync(f)
+      const res = await fetch(`${UP}/${PKG}/edits/${edit.id}/listings/${lang}/phoneScreenshots?uploadType=media`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'image/png' },
+        body: img,
+      })
+      const t = await res.text()
+      if (!res.ok) throw new Error(`screenshot ${lang}/${path.basename(f)} → ${res.status}: ${t.slice(0, 300)}`)
+      console.log(`  screenshot ${lang} <- ${path.basename(f)}`)
+    }
+    console.log(`  ${lang}: ${files.length} screenshots uploaded`)
+  }
 
   await call('POST', `${API}/${PKG}/edits/${edit.id}:commit`, { changesNotSentForReview: false })
   console.log(`\n✓ 已提交。Play Console → 发布 → ${TRACK} 里已出现草稿/待审版本，去点「发布」即可。`)
