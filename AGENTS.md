@@ -44,18 +44,17 @@
 - 管理：`admin/*`、`blog/*`、`refund`、`support`。
 - **cron**（见 §5）：`cron/check-subscriptions`、`cron/gc-peers`、`cron/gc-refund-blobs`、`cron/collect-stats`。
 
-### 1.3 节点脚本执行顺序（`vpn/install.sh` 编排）
-`01-system-tune` → `02-nginx-setup` → `03-amneziawg-setup` → `04-wstunnel-setup` →
-`05-nftables-setup` → `08-port-hopping-setup` → `06-peer-manager`(建首个 peer) →
-`07-vpnapi-setup` → `09-ratelimit-setup`。
-另有：`04-singbox-setup.sh`（**sing-box 双栈，存量升级核心**）、`10-system-optimize`、
-`11-sync-servers-setup`（控制机状态同步，见 §5）、`fix-cert.sh`/`fix-subnet-acl.sh`/`reset-peers.sh`。
-新节点一律走 **`setup-node.sh`**（收敛安装器，fresh/existing 两模式），install.sh 编号脚本仅存量遗留参考。
+### 1.3 节点脚本（`vpn/`，2026-12-19 大清理后）
+**唯一安装入口 = `setup-node.sh`**（收敛安装器，fresh/existing 两模式，内置全部步骤）。
+幸存文件：`ratelimit/`（限速）、`node-usersync.sh`+`ms-usersync.{service,timer}`（每 10min 对账）、
+`11-sync-servers-setup.sh`+`sync-servers/`（CMS 状态回写 agent）、`monitor/`（CMS 监控）。
+**已删除**（勿从 git 历史复活）：`install.sh` + `01~12` 编号脚本、`fix-cert/fix-subnet-acl/reset-peers`、
+`vpn/vpn-api/`（旧分叉 main.py，缺 `users/sync`）、`vpn/free-nodes/`、`vpn/docker/`。
 
-### 1.4 ⚠️ AWG 已全面弃用（2026-12）
-**所有节点/客户端只用 sing-box**。`03-amneziawg-setup`/`04-wstunnel`/`08-port-hopping`(AWG 段)/
-`06-peer-manager`/`09-ratelimit`（awg0 限速）均为**遗留脚本，不再部署、不再维护**。
-存量机上 awg0/相关残骸"留着无害"（2026-12-15 决策），但功能上以 sing-box 为准。
+### 1.4 ⚠️ AWG 已全面弃用（2026-12，脚本已于 12-19 删除）
+**所有节点/客户端只用 sing-box**。AWG 时代的安装/管理脚本（install.sh、03-amneziawg、
+04-wstunnel、08-port-hopping、06-peer-manager、09-ratelimit 等）**已从仓库物理删除**；
+存量机上 awg0/相关残骸"留着无害"（2026-12-15 决策）。
 限速唯一方案 = `vpn/ratelimit/ms-singbox-bandwidth.sh`（TC+HTB/ifb0，见 §2 限速节）。
 
 ### 1.5 节点 SSH：一律经 CMS 跳板（硬性）
@@ -85,11 +84,14 @@ sing-box。后端按 `vpn_servers.awg_enabled`/`sb_enabled` 下发：sb 节点�
 
 **限速（唯一方案 = TC+HTB，`vpn/ratelimit/ms-singbox-bandwidth.sh`）**：
 sing-box route 按 `auth_user` 打 `routing_mark`（free=1/paid=2，vpn-api `_sync_tier_routing` 维护）
-→ nft `inet msbw` 存 connmark → WAN clsact 回程恢复 mark → ifb0 HTB 整形。
-**限速值从 DB 读**（Supabase RPC `get_ratelimit_config`，app_config `ratelimit_*_mbit`，mbit≤0=不限速），
-优先级 DB→上次缓存→`bandwidth.env`→默认。粒度=**整档共享桶**（非每用户）、**只限下行**。
+→ nft `inet msbw` 存 connmark → WAN clsact ingress：**`matchall action ct`（act_ct 先把
+conntrack 条目挂上 skb，见 §7）** → `flower ct_mark` 命中 → `skbedit` 重打 skb mark →
+`mirred` 绕 `ifb0` HTB 整形。**限速值从 DB 读**（Supabase RPC `get_ratelimit_config`，
+app_config `ratelimit_*_mbit`，mbit≤0=不限速），优先级 DB→上次缓存→`bandwidth.env`→默认。
+粒度=**整档共享桶**（非每用户）、**只限下行**。未打标流量不匹配 flower → 直通不绕 ifb0。
 `ms-singbox-bandwidth.timer` 每 5min 重跑：自愈（nftables `flush ruleset` 会清掉 msbw 表）+ 拉 DB 新值。
-fail-open：`act_connmark` 缺则全档不限速（老内核 SG01/ES01 已知缺该模块）。
+fail-open：`act_ct`/`act_connmark` 都缺则全档不限速（act_connmark 在部分 5.15 内核静默 EINVAL——
+SG01/ES01 踩过，act_ct 正常）。
 
 **Reality 占 443 + nginx 回落**（`NGINX_FALLBACK=1`）：nginx 从公网 443 挪到 `127.0.0.1:8080`，
 Reality 占 443 并把「非 Reality 流量」（老客户端健康探测 / wstunnel 强力 / 普通 HTTPS）透明回落给
@@ -107,27 +109,20 @@ Reality 占 443 并把「非 Reality 流量」（老客户端健康探测 / wstu
 
 ## 3. 部署
 
-### 3.1 全新节点
+### 3.1 节点安装/收敛（全新 + 存量同一条命令）
 ```bash
-# VPS 上(Ubuntu 22.04/24.04 root)
+# VPS 上(Ubuntu 22.04/24.04，需 sudo)
 cd /opt/mirrorspeed && git pull
-DOMAIN=<域名> EMAIL=admin@mirrorspeed.com VPN_API_SECRET=<密钥> bash vpn/install.sh
+DOMAIN=<节点域名> bash vpn/setup-node.sh
 ```
-干净节点直接开 sing-box：`DOMAIN=<域名> bash vpn/04-singbox-setup.sh`（Reality 占 443，无需 NGINX_FALLBACK）。
-
-### 3.2 存量节点双栈升级（一步到位）
-**完整流程 + 全部踩坑见 [docs/node-setup.md](docs/node-setup.md)（节点安装唯一入口）。** 摘要：
-```bash
-cd /opt/mirrorspeed && git pull           # 含合并版 vpn-api + 修好的 04
-NGINX_FALLBACK=1 HOP_MIN=50000 HOP_MAX=60000 \
-  NODE_NAME=<大写DB name> DOMAIN=<该节点域名> bash vpn/04-singbox-setup.sh
-```
-脚本自动：挪 nginx→8080、Reality 占 443、写 sing-box 配置、放行防火墙、重启 sing-box、
-**重启 vpn-api 并校验 `/peers/ensure` 非 405**、打印现成 UPDATE SQL（含真实 obfs + `api_url=:8443` + api_secret）。
-把 SQL 贴 Supabase 执行，**确认 1 row affected**。
+内置全部步骤（内核调优/sing-box/vpn-api/限速/对账/防火墙），无需编排编号脚本。
+**完整流程 + 全部踩坑见 [docs/node-setup.md](docs/node-setup.md)（节点安装唯一入口）。**
 
 **DB name 必须大写精确匹配**：`US01 / FRA01 / ES01 / DE02 / HK01 / JP01 / SG01`（us02 小写，已开通）。
 域名映射：german01→FRA01、spain01→ES01（域名是 `mirrorquant.com`）。
+**远程下发文件到节点**：节点 repo 有 git "dubious ownership" 问题且 SSH 收口，
+用 stdin 直传而非 git pull：`ssh CMS "ssh NODE 'sudo -n tee /opt/mirrorspeed/<文件>'" < 本地文件`
+（注意 `sudo -S` 会吃掉 stdin——要 `cat > /tmp/x` 再 `sudo cp`，别 `sudo -S tee`）。
 
 ### 3.3 portal（Vercel）
 推 `main` 自动部署。改了 `mobile/*`、`device-crypto` 等**务必确认 Vercel 实际部署版本 ≥ 该提交**
@@ -237,17 +232,34 @@ SUPABASE_SERVICE_KEY='<service_role>' bash vpn/11-sync-servers-setup.sh
     **修：显式 `dnat ip to <域名A记录>:端口`**（域名 IP 是本机地址时）。04-singbox/setup-node/08-port-hopping
     已打补丁。排查顺序：直连 :18443 通不通 → tcpdump 看回包 sport 是否还原为跳跃口 → `conntrack -L` 看回复元组。
     ES01 的 `goalkeeper` sudo 密码在运维处索取；`/etc/nftables.conf` 需含 `include "/etc/sing-box/nftables.nft"`（防 flush 冲表）。
+14. **tc ingress 跑在 conntrack 之前 → `flower ct_mark` 裸用永远匹配不上**（DK01 实踩 2026-12-19）：
+    clsact ingress 在 `__netif_receive_skb` 阶段执行，早于 PREROUTING 的 conntrack(-200)，
+    skb `_nfct` 为空；flower 的 `ct_*` 只读 `_nfct` 指针、**不查表**。症状：规则装得上、
+    计数器永远 0、限速静默失效。**修：前置 `matchall action ct continue`**——`act_ct` 会对
+    每个入包做 conntrack 表查询并把条目挂上 skb。`act_connmark` 之所以可用也是因为它自带查询；
+    它在部分 5.15 内核 `finit_module` 静默 EINVAL（vermagic/文件均正常、零 dmesg——供应商缺陷）。
+    验证方法：本机 `python3` socket 设 `SO_MARK=1/2` 发包 → `tc -s filter/class` 计数应涨；
+    `conntrack` CLI 部分节点未装（DK01），`apt install conntrack`。
+15. **限速 fail-open 是静默的**：msbw 表被 `flush ruleset` 清掉 / tc 结构缺失时，
+    限速放开但监控看不出来，只有带宽爆才发现 → timer 每 5min 自愈；长期解 = `/node/snapshot`
+    加 shaping 状态上报（**待做**）。
+16. **节点侧操作两坑**（12-19 实踩）：① 节点 repo `git fetch` 报 `dubious ownership`
+    （repo 属 root、SSH 用户不同）→ 下发文件走 stdin 直传，别依赖节点 git；
+    ② `sudo -S` 从 stdin 读密码会把剩下的 stdin 当密码/数据吃掉——**写文件必须
+    `cat > /tmp/x` 再 `sudo cp`**，`echo pw | sudo -S tee file` 会把文件截成 0。
+17. **`git add -A` 会把仓库里未跟踪的工作垃圾（.env.vercel、blog 调试文件、ES01 密码脚本）
+    一起提交**：GitHub push protection 会拦含密钥的 push（已拦过一次）。提交只 add 具体文件。
 
 ---
 
 ## 8. 进度与待办
 
-**已完成**：免费机场(sing-box libbox)、优质节点 sing-box 迁移（纯 sing-box 新客户端重构 + 双栈后端 +
-Reality/hy2 端到端）、存量节点双栈升级流程（US01 已验证跑通）、按需 provision 全链路、连接提速（ensurePeer 非阻塞）。
+**已完成**：免费机场(sing-box libbox)、优质节点 sing-box 迁移、存量节点双栈升级、按需 provision 全链路、
+连接提速（ensurePeer 非阻塞）、**TC+HTB 限速统一部署 10/10 + DB 驱动限速值 + act_ct 链端到端验证**（2026-12-19）、
+Android 默认 gVisor tun 栈（system 栈在部分设备静默丢包且不可探测）。
 
-**待办**：① 剩余 6 台节点（FRA01/DE02/HK01/JP01/SG01/ES01）按 §3.2 批量升级；
-② 超级层（VLESS+WS over Cloudflare）阶段 2；③ iOS 真机验证（Mac）；④ 首连延迟进一步优化；
-⑤ Google Play Billing；⑥ 2 个月后移除各节点 AWG（纯 sing-box）。
+**待办**：① 超级层（VLESS+WS over Cloudflare）阶段 2；② iOS 真机验证（Mac）；③ 首连延迟进一步优化；
+④ Google Play Billing；⑤ `/node/snapshot` 上报 shaping 状态（限速哑火可视化）；⑥ 到期移除节点 awg0 残骸。
 
 > 相关文档：**`docs/node-setup.md`（节点安装/升级/运维唯一入口，含踩坑）**、
 > `docs/singbox-migration.md`（迁移总方案/设计背景）、`docs/on-demand-provisioning.md`、

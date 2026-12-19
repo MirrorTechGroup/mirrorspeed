@@ -202,9 +202,12 @@ iptables -S | grep -iE "51820|INPUT|DROP" | head
 ```bash
 tc -s class show dev ifb0     # 1:10=free / 1:20=paid 的 Sent+overlimits 增长=在限速
 nft list table inet msbw      # 0 行=被 flush 清了 → 限速哑火（timer 5min 内自愈，或手动 restart）
-journalctl -u ms-singbox-bandwidth -n 10   # "act_connmark unavailable"=该内核不支持→全档不限速
+journalctl -u ms-singbox-bandwidth -n 10   # 看 applied/DISABLED 行 + mode: act_ct+flower 或 connmark
 ```
-> 历史：老方案挂 awg0（09-ratelimit+ipset）已随 AWG 弃用下线。
+> ⚠️ 装了但计数全零：tc ingress 早于 conntrack，flower `ct_mark` 需要前置
+> `matchall action ct` 才匹配（已内置）；`act_connmark` 在部分 5.15 内核静默 EINVAL。
+> 验证：SO_MARK=1 的 socket 发包 → `tc -s filter` 的 ct_mark 计数应涨。
+> 历史：老方案挂 awg0（09-ratelimit+ipset）已随 AWG 弃用删除。
 
 ---
 

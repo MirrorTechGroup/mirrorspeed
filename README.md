@@ -1,5 +1,9 @@
 # MirrorSpeed VPN — 项目总览
 
+> ⚠️ **架构已迁移（2026-12）**：节点/客户端全部走 **sing-box 三层**（hy2 + VLESS-Reality + WS），
+> AWG/wstunnel 已弃用，安装唯一入口 = `vpn/setup-node.sh`。**本文档大段描述的是旧
+> WireGuard/wstunnel 架构，仅作历史参考**；当前权威手册 = `AGENTS.md` + `docs/node-setup.md`。
+
 > **技术栈**：自研混淆隧道内核（AmneziaWG 内核，对外以 MirrorSpeed 命名）· wstunnel · Nginx TLS 1.3 · FastAPI · Next.js 14 · Supabase · Stripe · AdMob · Vercel · Flutter  
 > **VPN 服务器系统**：Ubuntu 22.04 / 24.04 LTS  
 > **客户端**：Android / Windows / iOS（Flutter 原生，自动 UDP 直连 → WebSocket 中继回退）  

@@ -4,7 +4,7 @@
 #
 # 前置条件：
 #   1. 已安装 Vercel CLI 并登录（vercel whoami 有输出）
-#   2. 新服务器已完成 install.sh + 07-vpnapi-setup.sh 部署
+#   2. 新服务器已完成 vpn/setup-node.sh 部署（老 install.sh 已于 2026-12-19 删除）
 #   3. curl、openssl 可用
 #
 # 用法：
