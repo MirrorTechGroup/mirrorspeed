@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import '../brand.dart';
 import '../theme.dart';
 import '../services/iap_service.dart';
@@ -445,10 +446,10 @@ class _VipScreenState extends State<VipScreen> {
       ),
       Row(children: [
         _payCell('alipay', tr('支付宝', 'Alipay'),
-          const Color(0xFF1677FF), '支', recommend: true),
+          const Color(0xFF1677FF), 'assets/icon/alipay.svg', recommend: true),
         const SizedBox(width: 12),
         _payCell('wechat_pay', tr('微信支付', 'WeChat'),
-          const Color(0xFF07C160), '微'),
+          const Color(0xFF07C160), 'assets/icon/wechat.svg'),
       ]),
       // .cta：金色主按钮（按选中套餐/方式出文案）+ 协议行。
       const SizedBox(height: 16),
@@ -478,9 +479,10 @@ class _VipScreenState extends State<VipScreen> {
     }
   }
 
-  // 支付方式格（两等分横排）：左图标块(品牌色圆角) + 名称，选中薄荷描边+浅绿底，推荐角标。
-  Widget _payCell(String key, String label, Color bg, String? glyph,
-      {IconData? icon, bool recommend = false}) {
+  // 支付方式格（两等分横排）：品牌色圆角块(内嵌官方 SVG logo) + 名称，整体严格居中；
+  // 选中薄荷描边+浅绿底，推荐角标，勾选为右上角标不占位。
+  Widget _payCell(String key, String label, Color bg, String svgAsset,
+      {bool recommend = false}) {
     final ms = context.ms;
     final on = _payMethod == key;
     return Expanded(child: GestureDetector(
@@ -497,23 +499,19 @@ class _VipScreenState extends State<VipScreen> {
             blurRadius: 18, offset: const Offset(0, 7), spreadRadius: -7)]
             : ms.softShadow),
         child: Stack(clipBehavior: Clip.none, children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Row(children: [
-              Container(width: 32, height: 32, alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: bg, borderRadius: BorderRadius.circular(9)),
-                child: icon != null
-                    ? Icon(icon, size: 15, color: Colors.white)
-                    : Text(glyph!, style: const TextStyle(fontSize: 14,
-                        fontWeight: FontWeight.w800, color: Colors.white))),
-              const SizedBox(width: 9),
-              Text(label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
-                color: ms.textPrimary)),
-              const Spacer(),
-              if (on) Icon(Icons.check_circle_rounded, size: 16, color: ms.brand),
-            ]),
-          ),
+          Center(child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Container(width: 32, height: 32, alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: bg, borderRadius: BorderRadius.circular(9)),
+              child: SvgPicture.asset(svgAsset, width: 17, height: 17,
+                colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn))),
+            const SizedBox(width: 9),
+            Text(label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
+              color: ms.textPrimary)),
+          ])),
+          if (on)
+            Positioned(top: 0, bottom: 0, right: 10, child: Center(
+              child: Icon(Icons.check_circle_rounded, size: 16, color: ms.brand))),
           if (recommend)
             Positioned(top: -7, right: 8, child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
@@ -535,23 +533,27 @@ class _VipScreenState extends State<VipScreen> {
         decoration: BoxDecoration(
           gradient: const LinearGradient(colors: kGoldGrad, stops: [0, 0.55, 1]),
           borderRadius: BorderRadius.circular(17),
-          boxShadow: [BoxShadow(color: const Color(0xFFD6A65A).withOpacity(0.5),
-            blurRadius: 30, offset: const Offset(0, 14), spreadRadius: -12)]),
-        child: Stack(alignment: Alignment.center, children: [
-          // 顶部内高光（白色内阴影，按钮立体感）。
-          Positioned(left: 2, right: 2, top: 2, child: Container(
-            height: 20, decoration: BoxDecoration(
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(15)),
-              gradient: LinearGradient(begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Colors.white.withOpacity(0.38), Colors.white.withOpacity(0)])))),
-          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Icon(icon, size: 18, color: kGoldInk),
-            const SizedBox(width: 8),
-            Text(label, style: const TextStyle(fontSize: 15.5,
-              fontWeight: FontWeight.w800, color: kGoldInk)),
+          boxShadow: [BoxShadow(color: const Color(0xFFD6A65A).withOpacity(0.45),
+            blurRadius: 22, offset: const Offset(0, 10), spreadRadius: -10)]),
+        // 顶部内高光：ClipRRect 裁进按钮圆角内的窄光带（视觉上是光泽，不是第二条）。
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(17),
+          child: Stack(alignment: Alignment.center, children: [
+            Positioned(left: 0, right: 0, top: 0,
+              child: Container(height: 14,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter, end: Alignment.bottomCenter,
+                    colors: [Colors.white.withOpacity(0.30),
+                      Colors.white.withOpacity(0)])))),
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Icon(icon, size: 18, color: kGoldInk),
+              const SizedBox(width: 8),
+              Text(label, style: const TextStyle(fontSize: 15.5,
+                fontWeight: FontWeight.w800, color: kGoldInk)),
+            ]),
           ]),
-        ]),
+        ),
       ),
     );
   }

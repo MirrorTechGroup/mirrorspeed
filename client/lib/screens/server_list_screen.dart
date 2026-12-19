@@ -14,6 +14,7 @@ import '../brand.dart';
 import '../theme.dart';
 import '../app.dart' show rootMessengerKey;
 import '../widgets/ad_time_strip.dart';
+import '../widgets/flag_badge.dart';
 
 class ServerListScreen extends StatefulWidget {
   const ServerListScreen({super.key});
@@ -590,7 +591,7 @@ class _GroupHeader extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(6, 14, 6, 8),
       child: Row(children: [
-        Text(flag, style: const TextStyle(fontSize: 16)),
+        FlagBadge(flag, width: 21),
         const SizedBox(width: 8),
         Text(title, style: TextStyle(
           fontSize: 12, fontWeight: FontWeight.w700, color: ms.textSecondary,
@@ -657,7 +658,7 @@ class _NodeRow extends StatelessWidget {
             child: Row(children: [
               Container(width: 34, height: 34, alignment: Alignment.center,
                 decoration: BoxDecoration(color: ms.card2, borderRadius: BorderRadius.circular(12)),
-                child: Text(flag, style: const TextStyle(fontSize: 19))),
+                child: FlagBadge(flag, width: 23)),
               const SizedBox(width: 12),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,

@@ -20,6 +20,7 @@ import '../brand.dart';
 import '../theme.dart';
 import '../app.dart' show rootMessengerKey;
 import '../widgets/ad_time_strip.dart';
+import '../widgets/flag_badge.dart';
 
 // 返回键 → 退到后台（不退出应用，VPN 保持运行）。
 const MethodChannel _lifecycleChannel = MethodChannel('com.mirrorspeed.app/lifecycle');
@@ -661,7 +662,7 @@ class _CurrentNodeCard extends StatelessWidget {
             decoration: BoxDecoration(color: ms.card2, borderRadius: BorderRadius.circular(13),
               border: Border.all(color: ms.cardBorder)),
             child: flag.isNotEmpty
-                ? Text(flag, style: const TextStyle(fontSize: 22))
+                ? FlagBadge(flag, width: 26)
                 : Icon(Icons.public_rounded, color: ms.brand, size: 20)),
           const SizedBox(width: 12),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

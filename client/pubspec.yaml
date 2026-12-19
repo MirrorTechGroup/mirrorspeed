@@ -98,3 +98,4 @@ flutter:
   assets:
     - assets/routes/
     - assets/icon/
+    - assets/flags/
