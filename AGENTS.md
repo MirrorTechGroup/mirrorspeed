@@ -169,7 +169,7 @@ SUPABASE_SERVICE_KEY='<service_role>' bash vpn/11-sync-servers-setup.sh
   验包：`grep -aoE '[a-z0-9]+\.supabase\.co' <app.so|libapp.so>` 应输出真实项目域名。
   **测试包一律用正式广告位，不传 `AD_TEST`**（用户明确要求；`kAdTestMode` 开关仅留作
   将来区分广告库存问题的诊断手段，默认不用）。
-- 当前 `pubspec.yaml` 版本 `2.6.3+93`。
+- 当前 `pubspec.yaml` 版本 `3.1.1`（release.ps1 每次发包自动 bump build 号，测试包手动改 +N）。
 - **签名**：`client/android/key.properties` + `android/app/mirrorspeed-release.jks`（已配，release 自动签名）。
 
 ---
@@ -264,6 +264,14 @@ SUPABASE_SERVICE_KEY='<service_role>' bash vpn/11-sync-servers-setup.sh
     `cat > /tmp/x` 再 `sudo cp`**，`echo pw | sudo -S tee file` 会把文件截成 0。
 17. **`git add -A` 会把仓库里未跟踪的工作垃圾（.env.vercel、blog 调试文件、ES01 密码脚本）
     一起提交**：GitHub push protection 会拦含密钥的 push（已拦过一次）。提交只 add 具体文件。
+18. **「相关资源」外链（profile 页 5 图标）由 portal 下发**，端点 `/api/app/links.json`。
+    改链接不改代码：往 Supabase `app_config` 表写一行
+    `key='app_links', value='{"version":N,"links":[{"key":"github","url":"...","label":"GitHub"},...]}'`
+    （`ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`；**links 数组必须写全**，
+    漏掉的项客户端不显示）。无该行时回落 `api/app/links.json/route.ts` 内置 DEFAULTS。
+    客户端 `AppLinksService` 按 `kAppVersion` 固化缓存：仅首次安装/版本升级拉一次，
+    失败回落旧缓存→内置默认。图标映射在 `profile_screen._ResourcesSection`
+    （github/telegram/x=SVG 染色，airlane/poolvip=PNG 官网 favicon，未知 key=link 兜底）。
 
 ---
 
