@@ -163,8 +163,8 @@ class _ServerListScreenState extends State<ServerListScreen> {
           _NodeRow(
             flag: server.flagEmoji,
             name: server.displayLabel(Brand.isZh),
-            sub: _loadLabel5(server.loadTier5(_overseas)),
-            subColor: _loadColor5(server.loadTier5(_overseas)),
+            sub: '',
+            subWidget: _LoadLeds(tier: server.loadTier5(_overseas)),
             trailing: _latencyWidget(server),
             // 标记语义：连接中→实际连到的节点（智能选择下也标，用户能看到实际在哪台）；
             // 断开+手动→上次节点（与主页「当前节点」一致）。智能模式下断开时不标行——
@@ -383,7 +383,36 @@ class _ServerListScreenState extends State<ServerListScreen> {
 const List<Color> _kLoadColors5 = [
   kSuccess, Color(0xFF9CCC65), Color(0xFFF5B544), Color(0xFFFF9800), kDanger,
 ];
-Color _loadColor5(int tier) => _kLoadColors5[tier.clamp(0, 4)];
+// ── 5 格 LED 负载指示灯 ─────────────────────────────────────────────
+// VU 电平表式：位次固定色阶 绿→浅绿→金→橙→红，亮格数 = tier+1
+//（空闲=左 1 格绿，繁忙=满 5 格红）；亮格带辉光，灭格为低透明度轨道色。
+class _LoadLeds extends StatelessWidget {
+  final int tier;
+  const _LoadLeds({required this.tier});
+  @override
+  Widget build(BuildContext context) {
+    final lit = tier.clamp(0, 4) + 1;
+    final track = msNow.textSecondary.withOpacity(0.14);
+    return Tooltip(
+      message: _loadLabel5(tier),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        for (var i = 0; i < 5; i++)
+          Container(
+            width: 7, height: 7,
+            margin: EdgeInsets.only(right: i < 4 ? 4.5 : 0),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: i < lit ? _kLoadColors5[i] : track,
+              boxShadow: i < lit
+                  ? [BoxShadow(color: _kLoadColors5[i].withOpacity(0.65),
+                      blurRadius: 5, spreadRadius: 0.4)]
+                  : null,
+            ),
+          ),
+      ]),
+    );
+  }
+}
 String _loadLabel5(int tier) {
   switch (tier.clamp(0, 4)) {
     case 0: return tr('空闲', 'Idle');
@@ -594,13 +623,15 @@ class _NodeCard extends StatelessWidget {
 class _NodeRow extends StatelessWidget {
   final String flag, name, sub;
   final Color? subColor;
+  final Widget? subWidget;   // 副标自定义控件（如 LED 负载灯）；给了就不用 sub 文字
   final bool mono;      // 副标是否等宽（免费节点 IP）
   final Widget trailing;
   final bool selected;
   final VoidCallback? onTap;
   const _NodeRow({
     required this.flag, required this.name, required this.sub, this.subColor,
-    this.mono = false, required this.trailing, required this.selected, required this.onTap});
+    this.subWidget, this.mono = false, required this.trailing,
+    required this.selected, required this.onTap});
   @override
   Widget build(BuildContext context) {
     final ms = context.ms;
@@ -625,7 +656,10 @@ class _NodeRow extends StatelessWidget {
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: ms.textPrimary)),
-                if (sub.isNotEmpty) ...[
+                if (subWidget != null) ...[
+                  const SizedBox(height: 4),
+                  subWidget!,
+                ] else if (sub.isNotEmpty) ...[
                   const SizedBox(height: 2),
                   Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 10.5, color: subColor ?? ms.textSecondary,

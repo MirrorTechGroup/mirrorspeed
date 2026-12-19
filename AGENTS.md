@@ -155,10 +155,11 @@ SUPABASE_SERVICE_KEY='<service_role>' bash vpn/11-sync-servers-setup.sh
   set -a; source .release-secrets.local; set +a
   flutter build apk --release --split-per-abi --no-tree-shake-icons \
     --dart-define=SUPABASE_URL="$SUPABASE_URL" --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY" \
-    --dart-define=API_BASE="$API_BASE" --dart-define=AD_TEST=true
+    --dart-define=API_BASE="$API_BASE"
   ```
   产物在 `client/build/app/outputs/flutter-apk/`（arm64 真机装 `app-arm64-v8a-release.apk`）。
-  `AD_TEST=true` 用 AdMob 测试广告位（`lib/env.dart` 的 `kAdTestMode`）。
+  **测试包一律用正式广告位，不传 `AD_TEST`**（用户明确要求；`kAdTestMode` 开关仅留作
+  将来区分广告库存问题的诊断手段，默认不用）。
 - 当前 `pubspec.yaml` 版本 `2.6.3+93`。
 - **签名**：`client/android/key.properties` + `android/app/mirrorspeed-release.jks`（已配，release 自动签名）。
 

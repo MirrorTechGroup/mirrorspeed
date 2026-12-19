@@ -47,6 +47,7 @@ class HomeScreen extends StatelessWidget {
     }
 
     final realServers = auth.displayServers.where((s) => !s.isDisplayOnly).toList();
+    vpn.updateServerPool(realServers);   // 供失败时「建议节点」打分（纯赋值，build 中安全）
     final server = vpn.displayServer ??
         (realServers.isNotEmpty
             ? realServers.first
@@ -192,6 +193,20 @@ class HomeScreen extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 12),
+
+                    // 连接终态失败提示 + 推荐节点一键切换（看门狗判死重连后全层失败同样落到这）
+                    if (vpn.error != null && !connected && !connecting)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: _ErrorSuggestCard(
+                          message: vpn.error!,
+                          suggested: vpn.suggestedServer,
+                          onConnect: (s) async {
+                            await vpn.setAutoSelect(false);
+                            await vpn.connect(s);
+                          },
+                        ),
+                      ),
 
                     // 实时流量卡常驻：连接后下载/上传速率 + 今日已用 + 火花线；
                     // 未连接速率自然为 0、曲线平线。优质/免费统一读引擎计量。
@@ -716,6 +731,47 @@ class _RoutingModeToggle extends StatelessWidget {
       child: Row(children: [
         seg(tr('智能模式', 'Smart'), mode == RoutingMode.smart, () => onChanged(RoutingMode.smart)),
         seg(tr('全局模式', 'Global'), mode == RoutingMode.global, () => onChanged(RoutingMode.global)),
+      ]),
+    );
+  }
+}
+
+// ── 连接终态失败提示卡：错误文案 + 推荐节点一键切换 ────────────────────────
+class _ErrorSuggestCard extends StatelessWidget {
+  final String message;
+  final ServerConfig? suggested;
+  final Future<void> Function(ServerConfig) onConnect;
+  const _ErrorSuggestCard({required this.message, required this.suggested,
+      required this.onConnect});
+  @override
+  Widget build(BuildContext context) {
+    final ms = context.ms;
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 18),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: ms.danger.withOpacity(0.10),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: ms.danger.withOpacity(0.35)),
+      ),
+      child: Row(children: [
+        Icon(Icons.error_outline_rounded, color: ms.danger, size: 20),
+        const SizedBox(width: 10),
+        Expanded(child: Text(message,
+          style: TextStyle(fontSize: 12.5, color: ms.textPrimary, height: 1.4))),
+        if (suggested != null) ...[
+          const SizedBox(width: 10),
+          FilledButton(
+            onPressed: () => onConnect(suggested!),
+            style: FilledButton.styleFrom(
+              backgroundColor: ms.brand, foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+            child: Text(tr('一键连接', 'Connect'),
+              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+          ),
+        ],
       ]),
     );
   }

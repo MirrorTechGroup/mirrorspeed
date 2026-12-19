@@ -109,6 +109,23 @@ class VpnProvider extends ChangeNotifier {
   bool               _degrading        = false;
   int                _connectEpoch     = 0;
 
+  // ── 连接态健康看门狗（隧道静默死亡检测）────────────────────────────
+  // hy2=UDP/QUIC：服务端死了没有 RST，引擎 stage 仍报 connected → 旧行为会长时间
+  // 误显示「已连接」。每 5s 经隧道探测，明确判死(非探测通道故障)连中 2 次 → 重连。
+  Timer?               _healthTimer;
+  int                  _healthFails      = 0;
+  bool                 _healthBusy       = false;
+
+  // ── 失败兜底「建议节点」────────────────────────────────────────────
+  // _knownServers：候选池（connectAuto/列表页更新），供全层失败时算推荐节点。
+  // _suggestedServer：_failWith 时算出的推荐节点（除失败节点外评分最高），UI 一键切换。
+  List<ServerConfig>?  _knownServers;
+  ServerConfig?        _suggestedServer;
+  ServerConfig? get suggestedServer => _suggestedServer;
+
+  /// 更新推荐打分候选池（纯赋值，可在 build 中安全调用）。
+  void updateServerPool(List<ServerConfig> servers) => _knownServers = servers;
+
   // 用户主动断开标志：置位后，任何挂起的连通性探测/回退计时器都不得再发起
   // 新的连接尝试（修复「手动断开后又自动切到下一模式」）。connect() 清零。
   bool               _userInitiatedDisconnect = false;
@@ -314,6 +331,7 @@ class VpnProvider extends ChangeNotifier {
         _startUsagePolling();
         _startTrialTracking();   // 复用已持久化 _trialStartMs，墙钟继续
         _startConnectedPing();   // 冷启动采纳已连隧道，同样开始刷新延迟
+        _startHealthWatch();     // 采纳的隧道已验证过可用，直接挂看门狗
         notifyListeners();
       }
     } catch (_) {}
@@ -451,6 +469,7 @@ class VpnProvider extends ChangeNotifier {
     // 不先 stop 当前隧道：原生会在已有实例时【热重载】新配置,避免 stop/start 时序竞争
     // (旧 stopBox 线程在新 start 后才跑会把新 tun 关掉)。首连时无实例 → 原生全量启动。
     _error            = null;
+    _suggestedServer  = null;
     _status           = VpnStatus.connecting;
     _source           = ConnSource.premium;   // 优质连接：本条隧道归优质
     activeFreeNode    = null;
@@ -691,6 +710,7 @@ class VpnProvider extends ChangeNotifier {
         // 隧道已确认能上网 → 顺手经隧道刷新动态前置清单（入口发现机制；失败静默）。
         // 放这里是因为必须隧道通了才能从被封域名拉到更新。
         ApiService.instance.refreshFronts();
+        _startHealthWatch();   // 验证通过才挂看门狗——避免与 6s 验证窗口/降级链重复判定
         return;
       }
     }
@@ -752,6 +772,20 @@ class VpnProvider extends ChangeNotifier {
     _usageTimer?.cancel();
     _stopTimer();
     if (_userInitiatedDisconnect) return;   // 用户已手动断开，不覆盖其状态
+    // 失败兜底建议：候选池中除失败节点外综合评分最高者（延迟50%+健康分50%，
+    // 与智能分配 pickAutoServer 同口径），供 UI 提示并一键切换。
+    final cur = _activeServer;
+    _suggestedServer = null;
+    final pool = _knownServers;
+    if (cur != null && pool != null && pool.isNotEmpty) {
+      _suggestedServer =
+          pickAutoServer(pool.where((s) => s.id != cur.id).toList());
+    }
+    final sug = _suggestedServer;
+    if (sug != null) {
+      msg += _isZh() ? '，建议连接「${sug.displayLabel(true)}」'
+                     : ' — try ${sug.displayLabel(false)}';
+    }
     _error        = msg;
     _status       = VpnStatus.error;
     _activeServer = null;
@@ -950,6 +984,48 @@ class VpnProvider extends ChangeNotifier {
     _pingTimer?.cancel();
     _pingTimer = null;
     _connectedPingMs = null;
+    _stopHealthWatch();   // 隧道拆除点统一从这里走，看门狗一并停
+  }
+
+  // ── 隧道健康看门狗 ───────────────────────────────────────────────
+  // 背景：hy2 是 UDP/QUIC，服务端整机死亡没有 RST/FIN，引擎 stage 依旧报
+  // connected → 旧行为下节点下线几小时界面仍显示「已连接」（12-19 实踩：
+  // 节点被误部署打死，客户端照显已连接）。
+  // 每 5s 经隧道探测一次；alive()==false（隧道数据面实死，区别于 null=探测
+  // 通道自身不可用）连中 2 次 → 判死，断开并按原节点整体重连（走完整
+  // connect→验证→协议降级→建议节点 链）。检出上限 ~13s。
+  void _startHealthWatch() {
+    _healthTimer?.cancel();
+    _healthFails = 0;
+    _healthTimer = Timer.periodic(
+        const Duration(seconds: 5), (_) => _healthTick());
+  }
+
+  void _stopHealthWatch() {
+    _healthTimer?.cancel();
+    _healthTimer = null;
+    _healthFails = 0;
+  }
+
+  Future<void> _healthTick() async {
+    if (_healthBusy) return;   // 探测在飞不并发；重连过程由状态条件拦住
+    if (_status != VpnStatus.connected || _switchingToRelay || _degrading) return;
+    _healthBusy = true;
+    try {
+      final ok = await TunnelProbe.alive(timeout: const Duration(seconds: 3));
+      if (_status != VpnStatus.connected || _switchingToRelay || _degrading) return;
+      if (ok == null) return;                    // 探测通道不可用→不计（防误杀健康隧道）
+      if (ok) { _healthFails = 0; return; }
+      _healthFails++;
+      debugPrint('[VPN] 健康探测失败 $_healthFails/2');
+      if (_healthFails < 2) return;
+      _healthFails = 0;
+      final server = _activeServer;
+      debugPrint('[VPN] 隧道判死（节点可能已下线），整体重连…');
+      await disconnect();
+      await Future.delayed(const Duration(milliseconds: 400));
+      if (server != null) await connect(server);   // 同节点重连；真死则降级链→建议节点
+    } finally { _healthBusy = false; }
   }
 
   // 优化公式（与节点列表展示口径一致，原始 RTT 偏大按体感缩放；设 5ms 下限防 0）。
@@ -1097,6 +1173,7 @@ class VpnProvider extends ChangeNotifier {
 
   /// 智能分配并连接（先快速测一轮延迟以便评分）。
   Future<void> connectAuto(List<ServerConfig> servers) async {
+    _knownServers = servers;   // 更新推荐候选池（供 _failWith 算「建议节点」）
     await setAutoSelect(true);
     // 【提速】不再同步测速阻塞连接 —— 原来这里 await measureLatencies 要对每个节点 TCP 连
     // 443、超时 3s，Future.wait 等最慢的那个,境外/有离线节点时整整几秒都耗在点连接之前(没被
