@@ -97,7 +97,9 @@ cd /opt/mirrorspeed && git pull
 sudo bash vpn/11-sync-servers-setup.sh   # service key 从 /etc/mirrorspeed/sync-servers.env 读
 ```
 - 频率：节点同步每 **2min**（`ms-sync-servers.timer`）。
-- 限速同步（**每台节点**各自跑一份）：`bash vpn/09-ratelimit-setup.sh`，每 **10min**。
+- 限速（**每台节点**各自跑一份）：唯一方案 = `ms-singbox-bandwidth`（TC+HTB/ifb0，
+  限速值从 Supabase `get_ratelimit_config` 读；`ms-singbox-bandwidth.timer` 每 5min 自愈+拉新值）。
+  ~~`09-ratelimit-setup.sh`（awg0）已弃用随 AWG 一起下线~~。
 
 ---
 

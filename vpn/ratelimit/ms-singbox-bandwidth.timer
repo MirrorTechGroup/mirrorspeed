@@ -1,0 +1,11 @@
+[Unit]
+Description=MirrorSpeed sing-box bandwidth — periodic re-ensure (self-heal + DB rate sync)
+
+[Timer]
+# 两个职责：① inet msbw / ifb0 被 flush 后自愈 ② 从 DB (get_ratelimit_config) 拉最新限速值
+OnBootSec=60
+OnUnitActiveSec=300
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

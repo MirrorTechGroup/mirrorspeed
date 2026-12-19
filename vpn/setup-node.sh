@@ -529,15 +529,28 @@ step "7/10 分级限速（ms-singbox-bandwidth，fail-open）"
 cp_safe "$SCRIPT_DIR/ratelimit/ms-singbox-bandwidth.sh" "$REPO_ROOT/ms-singbox-bandwidth.sh"
 chmod +x "$REPO_ROOT/ms-singbox-bandwidth.sh"
 install -m0644 "$SCRIPT_DIR/ratelimit/ms-singbox-bandwidth.service" /etc/systemd/system/ms-singbox-bandwidth.service
+install -m0644 "$SCRIPT_DIR/ratelimit/ms-singbox-bandwidth.timer"   /etc/systemd/system/ms-singbox-bandwidth.timer
 mkdir -p /etc/mirrorspeed
 cat > /etc/mirrorspeed/bandwidth.env <<EOF
 FREE_RATE=${FREE_RATE}
 PAID_RATE=${PAID_RATE}
 EOF
 systemctl daemon-reload
-systemctl enable --now ms-singbox-bandwidth >/dev/null 2>&1 || true
+systemctl enable --now ms-singbox-bandwidth.timer >/dev/null 2>&1 || true
 systemctl restart ms-singbox-bandwidth 2>/dev/null || true
-info "限速：free=${FREE_RATE} paid=${PAID_RATE}（act_connmark 不可用则 fail-open 不限速）"
+info "限速：DB 驱动(get_ratelimit_config)，当前 free=${FREE_RATE} paid=${PAID_RATE}（act_connmark 不可用则 fail-open 不限速）"
+# ── 清掉老 AWG 限速（ms-ratelimit.timer on awg0）：TC+HTB 是唯一限速方案 ──
+if systemctl list-unit-files ms-ratelimit.timer 2>/dev/null | grep -q ms-ratelimit; then
+  systemctl disable --now ms-ratelimit.timer >/dev/null 2>&1 || true
+  systemctl stop ms-ratelimit.service >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/ms-ratelimit.{service,timer} /usr/local/bin/ms-ratelimit-sync.py /etc/mirrorspeed/ratelimit.env
+  systemctl daemon-reload
+  iptables -t mangle -D POSTROUTING -o awg0 -m set --match-set ms_free dst -j MARK --set-mark 0x1 2>/dev/null || true
+  iptables -t mangle -D POSTROUTING -o awg0 -m set --match-set ms_paid dst -j MARK --set-mark 0x2 2>/dev/null || true
+  tc qdisc del dev awg0 root 2>/dev/null || true
+  ipset destroy ms_free 2>/dev/null || true; ipset destroy ms_paid 2>/dev/null || true
+  info "已移除老 AWG 限速（ms-ratelimit + awg0 HTB + ipset）"
+fi
 
 # ════════════════════════════════════════════════════════════════════════
 step "8/10 全量对账 agent（ms-usersync.timer，每 10min 从 Oracle 拉名单）"

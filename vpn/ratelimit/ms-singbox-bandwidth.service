@@ -5,14 +5,13 @@ Wants=network-online.target
 # Re-apply after sing-box (re)starts, so marks always have a shaping target.
 After=sing-box.service
 PartOf=sing-box.service
+# 排序在 nftables 之后：减少开机时序竞态（nftables.service 的 flush ruleset 会清掉 inet msbw；
+# 即使错过也有 .timer 周期自愈兜底）
+After=nftables.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-# Defaults; override by creating /etc/mirrorspeed/bandwidth.env with FREE_RATE=/PAID_RATE=
-Environment=FREE_RATE=4mbit
-Environment=PAID_RATE=20mbit
-EnvironmentFile=-/etc/mirrorspeed/bandwidth.env
 ExecStart=/opt/mirrorspeed/ms-singbox-bandwidth.sh
 # Best-effort teardown on stop
 ExecStop=/bin/sh -c 'tc qdisc del dev ifb0 root 2>/dev/null; nft delete table inet msbw 2>/dev/null; true'

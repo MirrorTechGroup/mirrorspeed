@@ -1,78 +1,71 @@
 #!/usr/bin/env bash
-# ms-singbox-bandwidth.sh — per-tier DOWNLOAD shaping for pure-sing-box nodes.
+# ms-singbox-bandwidth.sh — per-tier DOWNLOAD shaping for sing-box nodes (the ONLY ratelimit).
 #
-# Why: sing-box has no native per-user rate limit, and the old AWG tc (09-ratelimit-setup.sh,
-# on awg0) does NOT affect sing-box traffic (it egresses eth0 directly). This restores the
-# free=4Mbit / paid=10Mbit tiering for sing-box.
+# Why: sing-box has no native per-user rate limit. Shaping is per-TIER shared buckets
+# (not per-user): all free users share FREE_RATE, all paid users share PAID_RATE.
+#
+# Rates: read from Supabase RPC get_ratelimit_config (app_config ratelimit_*_mbit).
+#   Fallback chain: DB → last-good cache → /etc/mirrorspeed/bandwidth.env → defaults.
+#   mbit<=0 means "unlimited" for that tier (falls back to LINK rate).
 #
 # How (download path):
 #   sing-box route rules tag each connection's outbound with routing_mark:
 #       free users  -> direct-free (routing_mark 1)
 #       paid users  -> direct-paid (routing_mark 2)
-#       ms-monitor + node's own traffic -> direct (unmarked 0)
+#       ms-monitor + node's own traffic -> direct (unmarked 0 -> super/default class)
 #   nft (table inet msbw, output hook) saves SO_MARK -> conntrack mark.
 #   eth0 ingress (clsact) restores conntrack mark -> skb mark, then mirror-redirects to ifb0.
-#   ifb0 HTB shapes by fwmark: 1 -> FREE_RATE, 2 -> PAID_RATE, else -> unlimited default class.
+#   ifb0 HTB shapes by fwmark: 1 -> FREE_RATE, 2 -> PAID_RATE, else -> SUPER_RATE/default.
 #
-# Shapes DOWNLOAD (internet->node->user), the user-perceived speed. Upload is left unshaped.
-# Idempotent; safe to re-run. FAIL-OPEN: if this isn't applied, marks are harmless no-ops and
-# everyone is unlimited (never fail-closed / never blocks traffic).
-#
-# The sing-box route rules + outbounds (the mark SOURCE) are maintained separately by the
-# user-reconcile step (ms-usersync), which knows each user's tier from /api/node/users.
+# Idempotent + self-healing: safe to re-run any time. A systemd timer runs it periodically
+# so a `flush ruleset` wiping table inet msbw (known to happen via nftables.service reloads)
+# is recreated within minutes, and DB rate changes propagate without a node redeploy.
+# FAIL-OPEN: if act_connmark can't be loaded we skip shaping entirely (marks are no-ops,
+# everyone unlimited) rather than failing closed.
 set -euo pipefail
 
-# Rates are configurable: env, or /etc/mirrorspeed/bandwidth.env (FREE_RATE=/PAID_RATE=),
-# or the systemd unit's EnvironmentFile. Defaults: free 4Mbit, paid 20Mbit.
+SUPABASE_URL="${SUPABASE_URL:-https://yqckjzfwibklwokialac.supabase.co}"
+SUPABASE_ANON="${SUPABASE_ANON:-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlxY2tqemZ3aWJrbHdva2lhbGFjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzkxOTY1MzcsImV4cCI6MjA5NDc3MjUzN30.NDxrGI6mgVMjgJvBchTkOCcT_ldiEEWtpJkFOhFGYNA}"
+DB_CACHE=/etc/mirrorspeed/bandwidth.db.json
+SIG=/run/ms-bandwidth.sig
+LINK_MBIT="${LINK_MBIT:-1000}"
+
 [ -f /etc/mirrorspeed/bandwidth.env ] && . /etc/mirrorspeed/bandwidth.env
-FREE_RATE="${FREE_RATE:-4mbit}"
-PAID_RATE="${PAID_RATE:-20mbit}"
 WAN="${WAN:-$(ip route show default 2>/dev/null | awk '{print $5; exit}')}"
 IFB="${IFB:-ifb0}"
 [ -n "$WAN" ] || { echo "[ms-bandwidth] no default-route iface found" >&2; exit 1; }
 
-# DOWNLOAD shaping needs the act_connmark TC action to restore each connection's mark onto
-# return (download) packets. Some kernels can't load it (stale modules pending reboot, or
-# minimal/custom kernels — seen on ES01 old-kernel + SG01). If unavailable we SKIP shaping
-# and stay fail-open (node uncapped, same as before) instead of leaving a failed unit.
-SHAPE=1
-modprobe ifb numifbs=1 2>/dev/null || true
-if ! modprobe act_connmark 2>/dev/null; then
-    echo "[ms-bandwidth] WARN: act_connmark unavailable on kernel $(uname -r); DOWNLOAD shaping DISABLED (fail-open, all tiers unlimited)." >&2
-    SHAPE=0
+# ── 限速值优先级：Supabase RPC → 上次成功缓存 → bandwidth.env → 内置默认 ──
+# DB 侧语义：mbit<=0 = 该档不限速（用 LINK 速率顶替）。
+mbit_to_rate() { # <int mbit> -> "Nmbit" or LINK rate when <=0
+    local m="${1:-0}"
+    if [ "$m" -gt 0 ] 2>/dev/null; then echo "${m}mbit"; else echo "${LINK_MBIT}mbit"; fi
+}
+DB_RATES=""
+DB_JSON="$(curl -fsS --max-time 10 -X POST "${SUPABASE_URL}/rest/v1/rpc/get_ratelimit_config" \
+    -H "apikey: ${SUPABASE_ANON}" -H "Authorization: Bearer ${SUPABASE_ANON}" \
+    -H "Content-Type: application/json" -d '{}' 2>/dev/null || true)"
+if [ -n "$DB_JSON" ]; then
+    DB_RATES="$(printf '%s' "$DB_JSON" | python3 -c \
+        'import json,sys; d=json.load(sys.stdin); print(d.get("free_mbit",0), d.get("paid_mbit",0), d.get("super_mbit",0))' 2>/dev/null || true)"
+    [ -n "$DB_RATES" ] && { umask 077; printf '%s' "$DB_JSON" > "$DB_CACHE"; }
 fi
-
-if [ "$SHAPE" = 1 ]; then
-    ip link add "$IFB" type ifb 2>/dev/null || true
-    ip link set "$IFB" up
-    # reset (idempotent)
-    tc qdisc del dev "$IFB" root 2>/dev/null || true
-    tc qdisc del dev "$WAN" clsact 2>/dev/null || true
-    # WAN ingress: restore connmark->skb mark, then redirect all ingress to ifb0 for shaping
-    tc qdisc add dev "$WAN" clsact
-    if tc filter add dev "$WAN" ingress protocol all matchall \
-         action connmark \
-         action mirred egress redirect dev "$IFB" 2>/dev/null; then
-        # ifb0 HTB: per-mark classes
-        tc qdisc add dev "$IFB" root handle 1: htb default 30
-        tc class add dev "$IFB" parent 1:  classid 1:1  htb rate 1000mbit
-        tc class add dev "$IFB" parent 1:1 classid 1:10 htb rate "$FREE_RATE" ceil "$FREE_RATE"
-        tc class add dev "$IFB" parent 1:1 classid 1:20 htb rate "$PAID_RATE" ceil "$PAID_RATE"
-        tc class add dev "$IFB" parent 1:1 classid 1:30 htb rate 1000mbit ceil 1000mbit
-        tc qdisc add dev "$IFB" parent 1:10 handle 10: fq_codel 2>/dev/null || true
-        tc qdisc add dev "$IFB" parent 1:20 handle 20: fq_codel 2>/dev/null || true
-        tc qdisc add dev "$IFB" parent 1:30 handle 30: fq_codel 2>/dev/null || true
-        tc filter add dev "$IFB" parent 1: protocol all handle 1 fw flowid 1:10
-        tc filter add dev "$IFB" parent 1: protocol all handle 2 fw flowid 1:20
-    else
-        echo "[ms-bandwidth] WARN: ingress connmark filter failed on ${WAN}; shaping DISABLED (fail-open)." >&2
-        tc qdisc del dev "$WAN" clsact 2>/dev/null || true
-        SHAPE=0
-    fi
+if [ -z "$DB_RATES" ] && [ -f "$DB_CACHE" ]; then          # DB 挂了 → 上次成功值
+    DB_JSON="$(cat "$DB_CACHE")"
+    DB_RATES="$(python3 -c \
+        'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("free_mbit",0), d.get("paid_mbit",0), d.get("super_mbit",0))' "$DB_CACHE" 2>/dev/null || true)"
 fi
+if [ -n "$DB_RATES" ]; then                                # DB/缓存有效 → 覆盖 env
+    read -r _f _p _s <<< "$DB_RATES"
+    FREE_RATE="$(mbit_to_rate "$_f")"
+    PAID_RATE="$(mbit_to_rate "$_p")"
+    SUPER_RATE="$(mbit_to_rate "$_s")"
+fi
+FREE_RATE="${FREE_RATE:-4mbit}"                            # env 或默认
+PAID_RATE="${PAID_RATE:-10mbit}"
+SUPER_RATE="${SUPER_RATE:-${LINK_MBIT}mbit}"
 
-# nft: save SO_MARK (set by sing-box routing_mark) into the conntrack mark on egress.
-# Harmless no-op when shaping is disabled; always applied so enabling later needs no reload.
+# ── nft: save SO_MARK -> conntrack mark（无条件确保；被 flush 自动重建）──
 nft delete table inet msbw 2>/dev/null || true
 nft -f - <<'NFT'
 table inet msbw {
@@ -83,9 +76,57 @@ table inet msbw {
 }
 NFT
 
-if [ "$SHAPE" = 1 ]; then
-    echo "[ms-bandwidth] applied on ${WAN} -> ${IFB}  free=${FREE_RATE} paid=${PAID_RATE}"
-else
-    echo "[ms-bandwidth] shaping DISABLED on ${WAN} (unsupported kernel); marks are no-ops, all tiers unlimited."
+# ── 期望状态签名：变了/结构缺了才重建 tc ──
+want_sig="${FREE_RATE},${PAID_RATE},${SUPER_RATE},${LINK_MBIT},${WAN},${IFB}"
+have_sig="$(cat "$SIG" 2>/dev/null || true)"
+struct_ok() {
+    tc qdisc show dev "$IFB" 2>/dev/null | grep -q "htb 1:" \
+        && tc qdisc show dev "$WAN" 2>/dev/null | grep -q clsact \
+        && tc filter show dev "$IFB" parent 1: 2>/dev/null | grep -q "handle 2 fw" \
+        && tc filter show dev "$WAN" parent ffff: 2>/dev/null | grep -q mirred
+}
+
+if [ "$want_sig" = "$have_sig" ] && struct_ok; then
+    echo "[ms-bandwidth] unchanged: free=${FREE_RATE} paid=${PAID_RATE} super=${SUPER_RATE} on ${WAN} (sig match, structures ok)"
+    exit 0
 fi
+
+# ── 整形：需要 act_connmark 恢复回程 mark；缺则 fail-open ──
+SHAPE=1
+modprobe ifb numifbs=1 2>/dev/null || true
+if ! modprobe act_connmark 2>/dev/null; then
+    echo "[ms-bandwidth] WARN: act_connmark unavailable on kernel $(uname -r); DOWNLOAD shaping DISABLED (fail-open, all tiers unlimited)." >&2
+    SHAPE=0
+fi
+
+if [ "$SHAPE" = 1 ]; then
+    ip link add "$IFB" type ifb 2>/dev/null || true
+    ip link set "$IFB" up
+    tc qdisc del dev "$IFB" root 2>/dev/null || true
+    tc qdisc del dev "$WAN" clsact 2>/dev/null || true
+    tc qdisc add dev "$WAN" clsact
+    if tc filter add dev "$WAN" ingress protocol all matchall \
+         action connmark \
+         action mirred egress redirect dev "$IFB" 2>/dev/null; then
+        tc qdisc add dev "$IFB" root handle 1: htb default 30
+        tc class add dev "$IFB" parent 1:  classid 1:1  htb rate "${LINK_MBIT}mbit"
+        tc class add dev "$IFB" parent 1:1 classid 1:10 htb rate "$FREE_RATE" ceil "$FREE_RATE"
+        tc class add dev "$IFB" parent 1:1 classid 1:20 htb rate "$PAID_RATE" ceil "$PAID_RATE"
+        tc class add dev "$IFB" parent 1:1 classid 1:30 htb rate "$SUPER_RATE" ceil "$SUPER_RATE"
+        for h in 10 20 30; do
+            tc qdisc add dev "$IFB" parent 1:${h} handle ${h}: fq_codel 2>/dev/null || true
+        done
+        tc filter add dev "$IFB" parent 1: protocol all handle 1 fw flowid 1:10
+        tc filter add dev "$IFB" parent 1: protocol all handle 2 fw flowid 1:20
+        echo "$want_sig" > "$SIG"
+        echo "[ms-bandwidth] applied on ${WAN} -> ${IFB}  free=${FREE_RATE} paid=${PAID_RATE} super=${SUPER_RATE} (source: $([ -n "$DB_JSON" ] && echo db || echo cache/env))"
+    else
+        echo "[ms-bandwidth] WARN: ingress connmark filter failed on ${WAN}; shaping DISABLED (fail-open)." >&2
+        tc qdisc del dev "$WAN" clsact 2>/dev/null || true
+        SHAPE=0
+    fi
+fi
+
+[ "$SHAPE" = 0 ] && rm -f "$SIG" && \
+    echo "[ms-bandwidth] shaping DISABLED on ${WAN} (marks saved but no shaping); all tiers unlimited."
 exit 0

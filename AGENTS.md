@@ -50,6 +50,24 @@
 `07-vpnapi-setup` → `09-ratelimit-setup`。
 另有：`04-singbox-setup.sh`（**sing-box 双栈，存量升级核心**）、`10-system-optimize`、
 `11-sync-servers-setup`（控制机状态同步，见 §5）、`fix-cert.sh`/`fix-subnet-acl.sh`/`reset-peers.sh`。
+新节点一律走 **`setup-node.sh`**（收敛安装器，fresh/existing 两模式），install.sh 编号脚本仅存量遗留参考。
+
+### 1.4 ⚠️ AWG 已全面弃用（2026-12）
+**所有节点/客户端只用 sing-box**。`03-amneziawg-setup`/`04-wstunnel`/`08-port-hopping`(AWG 段)/
+`06-peer-manager`/`09-ratelimit`（awg0 限速）均为**遗留脚本，不再部署、不再维护**。
+存量机上 awg0/相关残骸"留着无害"（2026-12-15 决策），但功能上以 sing-box 为准。
+限速唯一方案 = `vpn/ratelimit/ms-singbox-bandwidth.sh`（TC+HTB/ifb0，见 §2 限速节）。
+
+### 1.5 节点 SSH：一律经 CMS 跳板（硬性）
+**所有 SSH 到 VPS 的操作必须经 CMS 控制机跳转**——节点 SSH 已按源 IP 收口，
+本机直连会被防火墙 timeout。**不要尝试直连节点**。
+- 本机 → CMS：`ssh -i ~/.ssh/oracle_cms.key -p 42122 mirrorspeedcms@141.147.9.60`
+  （key 位置：`~/.ssh/oracle_cms.key`；mirrorspeedcms 有 NOPASSWD sudo；CMS sshd 在 **42122** 非标端口）
+- CMS → 节点：CMS 上 `~/.ssh/config` 已配好 10 台 Host 别名（`ssh JP01` 直达），
+  用 `~/.ssh/fleet_jump` key；`/usr/local/bin/ms-ssh` 是带序号的交互菜单。
+- 特殊账户：FRA01=ubuntu(sudo 免密)、DK01=administrator(sudo 免密)、
+  ES01=goalkeeper(sudo 密码 `)OKM@1qaz`)、SG02=root@:22022、其余 root。
+- 批量操作模板：`ssh -i ~/.ssh/oracle_cms.key -p 42122 mirrorspeedcms@141.147.9.60 'bash -s' <<'REMOTE' ... ssh NODE 'cmd' ... REMOTE`
 
 ---
 
@@ -62,8 +80,16 @@
 | 强力 | VLESS + Reality (TCP) | **标准 443**，与 nginx 共用(Reality 回落) | 最高(伪装成普通 HTTPS) |
 | 超级 | VLESS+WS+TLS 经 Cloudflare | 443/CF | 阶段 2，未开 |
 
-**双栈兼容**：存量节点同时跑 AWG(老客户端)和 sing-box(新客户端)。后端按 `vpn_servers.awg_enabled`/
-`sb_enabled` 下发：老客户端拿 `wg_conf`，纯 sing-box 新客户端拿 `singbox` 块。**不做版本门控**。
+**AWG 已弃用，全部 sing-box**（见 §1.4）：存量双栈机上 awg0 残骸无害留置，但新装机只开
+sing-box。后端按 `vpn_servers.awg_enabled`/`sb_enabled` 下发：sb 节点拿 `singbox` 块。
+
+**限速（唯一方案 = TC+HTB，`vpn/ratelimit/ms-singbox-bandwidth.sh`）**：
+sing-box route 按 `auth_user` 打 `routing_mark`（free=1/paid=2，vpn-api `_sync_tier_routing` 维护）
+→ nft `inet msbw` 存 connmark → WAN clsact 回程恢复 mark → ifb0 HTB 整形。
+**限速值从 DB 读**（Supabase RPC `get_ratelimit_config`，app_config `ratelimit_*_mbit`，mbit≤0=不限速），
+优先级 DB→上次缓存→`bandwidth.env`→默认。粒度=**整档共享桶**（非每用户）、**只限下行**。
+`ms-singbox-bandwidth.timer` 每 5min 重跑：自愈（nftables `flush ruleset` 会清掉 msbw 表）+ 拉 DB 新值。
+fail-open：`act_connmark` 缺则全档不限速（老内核 SG01/ES01 已知缺该模块）。
 
 **Reality 占 443 + nginx 回落**（`NGINX_FALLBACK=1`）：nginx 从公网 443 挪到 `127.0.0.1:8080`，
 Reality 占 443 并把「非 Reality 流量」（老客户端健康探测 / wstunnel 强力 / 普通 HTTPS）透明回落给

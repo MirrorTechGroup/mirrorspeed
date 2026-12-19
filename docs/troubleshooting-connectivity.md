@@ -198,11 +198,13 @@ iptables -S | grep -iE "51820|INPUT|DROP" | head
 
 ## 6. 限速会不会导致连不上？
 
-**不会，只会限速。** tc 在 awg0 egress 按 fwmark 整形已建立隧道的下行流量，握手成功**之后**才起作用。
+**不会，只会限速。** tc/ifb0 按 connmark（来自 sing-box routing_mark）整形下行，握手之后才起作用。
 ```bash
-tc -s class show dev awg0     # overlimits 增长=在限速，但不丢握手
-ipset list ms_free; ipset list ms_paid
+tc -s class show dev ifb0     # 1:10=free / 1:20=paid 的 Sent+overlimits 增长=在限速
+nft list table inet msbw      # 0 行=被 flush 清了 → 限速哑火（timer 5min 内自愈，或手动 restart）
+journalctl -u ms-singbox-bandwidth -n 10   # "act_connmark unavailable"=该内核不支持→全档不限速
 ```
+> 历史：老方案挂 awg0（09-ratelimit+ipset）已随 AWG 弃用下线。
 
 ---
 
@@ -232,7 +234,7 @@ ipset list ms_free; ipset list ms_paid
 | 快速**时通时断** | 机房 UDP 丢包；或时钟漂移超 ±3 窗口 | 第 5 节；`timedatectl` |
 | 直连握手成功但**打不开网页**随即回退 | WG-in-WG 环路 / MTU 过大 | Portal 已 carve-out + MTU=1280；**重新登录**拉新配置 |
 | 后台"活跃 0 但快速 N"、握手负秒数 | vpn-api 握手时间没带时区(时区坑) | 第 7 节，已修 |
-| 付费却被限速 4M | ratelimit 把其 IP 分到 free（旧残留撞 IP） | GC 清残留 + ratelimit 只认 provisioned=true |
+| 付费却进了 free 限速档 | vpn-api `_sync_tier_routing` 按 `/api/node/users` 的 tier 打标出错 | 查节点 `journalctl -u ms-usersync` + sing-box config 里 direct-paid 规则 |
 | **握手成功但流量全不通**，同账号换节点/换设备/删号重建都一样，别人用同节点却正常 | nftables `enterprise-fw` forward 链放行网段比地址池窄（老节点停在 /24 或 /21，而 awg0 是 /16）→ 分到 `10.200.1.x` 之后的用户被静默丢包 | 第 2.4 节，跑 `vpn/fix-subnet-acl.sh` |
 
 ---
@@ -269,5 +271,7 @@ timeout 30 tcpdump -ni any 'udp and (portrange 30000-49999 or port 51820)' -c 40
   （后台据此判"强力"；真实公网 IP="快速"）。
 - **按需建 peer**：设备一次性生成全局密钥+全局唯一 IP，连接前 `ensure-peer` 用 `awg set` 加到目标服务器；
   闲置由 `gc-peers` cron 回收。详见 `docs/on-demand-provisioning.md`。
-- **限速**：app_config 三档速率；ratelimit-sync 下发各档 IP；服务器 ipset+fwmark+tc 在 awg0 egress 限下行。
-  详见 README §2.1.4。
+- **限速**：唯一方案 = ms-singbox-bandwidth（TC+HTB/ifb0）。sing-box route auth_user 打 routing_mark
+  → nft msbw 存 connmark → WAN ingress 恢复 → ifb0 HTB（free/paid/默认三档共享桶，只限下行）。
+  限速值从 Supabase `get_ratelimit_config`（app_config ratelimit_*_mbit）拉取，timer 每 5min 自愈+拉新。
+  ~~老方案：ipset+fwmark+tc 挂 awg0 egress，已随 AWG 弃用。~~
