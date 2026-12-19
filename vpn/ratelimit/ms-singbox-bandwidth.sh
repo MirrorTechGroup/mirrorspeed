@@ -14,14 +14,17 @@
 #       paid users  -> direct-paid (routing_mark 2)
 #       ms-monitor + node's own traffic -> direct (unmarked 0 -> super/default class)
 #   nft (table inet msbw, output hook) saves SO_MARK -> conntrack mark.
-#   eth0 ingress (clsact) restores conntrack mark -> skb mark, then mirror-redirects to ifb0.
+#   eth0 ingress (clsact): flower matches conntrack mark, skbedit re-stamps skb mark,
+#   then mirred redirects to ifb0 — NO act_connmark needed (that module is broken on
+#   some provider kernels: SG01/ES01 5.15.x insmod → silent EINVAL).
 #   ifb0 HTB shapes by fwmark: 1 -> FREE_RATE, 2 -> PAID_RATE, else -> SUPER_RATE/default.
+#   Unmarked traffic is NOT redirected — it bypasses ifb0 entirely (zero overhead).
 #
 # Idempotent + self-healing: safe to re-run any time. A systemd timer runs it periodically
 # so a `flush ruleset` wiping table inet msbw (known to happen via nftables.service reloads)
 # is recreated within minutes, and DB rate changes propagate without a node redeploy.
-# FAIL-OPEN: if act_connmark can't be loaded we skip shaping entirely (marks are no-ops,
-# everyone unlimited) rather than failing closed.
+# FAIL-OPEN: if the flower/mirred chain can't be installed we skip shaping entirely
+# (marks are no-ops, everyone unlimited) rather than failing closed.
 set -euo pipefail
 
 SUPABASE_URL="${SUPABASE_URL:-https://yqckjzfwibklwokialac.supabase.co}"
@@ -84,7 +87,7 @@ struct_ok() {
     tc qdisc show dev "$IFB" 2>/dev/null | grep -q "htb 1:" \
         && tc qdisc show dev "$WAN" 2>/dev/null | grep -q clsact \
         && tc filter show dev "$IFB" parent 1: 2>/dev/null | grep -q "handle 2 fw" \
-        && tc filter show dev "$WAN" parent ffff: 2>/dev/null | grep -q mirred
+        && tc filter show dev "$WAN" parent ffff: 2>/dev/null | grep -q "ct_mark 2"
 }
 
 if [ "$want_sig" = "$have_sig" ] && struct_ok; then
@@ -92,40 +95,42 @@ if [ "$want_sig" = "$have_sig" ] && struct_ok; then
     exit 0
 fi
 
-# ── 整形：需要 act_connmark 恢复回程 mark；缺则 fail-open ──
+# ── 整形：flower ct_mark → skbedit 重打 skb mark → mirred → ifb0（不依赖 act_connmark）──
 SHAPE=1
 modprobe ifb numifbs=1 2>/dev/null || true
-if ! modprobe act_connmark 2>/dev/null; then
-    echo "[ms-bandwidth] WARN: act_connmark unavailable on kernel $(uname -r); DOWNLOAD shaping DISABLED (fail-open, all tiers unlimited)." >&2
-    SHAPE=0
-fi
+modprobe cls_flower 2>/dev/null || true
+modprobe act_skbedit 2>/dev/null || true
+modprobe act_mirred 2>/dev/null || true
 
-if [ "$SHAPE" = 1 ]; then
-    ip link add "$IFB" type ifb 2>/dev/null || true
-    ip link set "$IFB" up
-    tc qdisc del dev "$IFB" root 2>/dev/null || true
+ip link add "$IFB" type ifb 2>/dev/null || true
+ip link set "$IFB" up
+tc qdisc del dev "$IFB" root 2>/dev/null || true
+tc qdisc del dev "$WAN" clsact 2>/dev/null || true
+tc qdisc add dev "$WAN" clsact
+# 两条规则：ct_mark=1(free)→skb mark 1→ifb0；ct_mark=2(paid)→skb mark 2→ifb0。
+# 未打标流量不匹配任何规则 → 不绕道 ifb0，直通（=super/默认档不限速）。
+if tc filter add dev "$WAN" ingress protocol all flower ct_mark 0x1 \
+     action skbedit mark 0x1 \
+     action mirred egress redirect dev "$IFB" 2>/dev/null \
+&& tc filter add dev "$WAN" ingress protocol all flower ct_mark 0x2 \
+     action skbedit mark 0x2 \
+     action mirred egress redirect dev "$IFB" 2>/dev/null; then
+    tc qdisc add dev "$IFB" root handle 1: htb default 30
+    tc class add dev "$IFB" parent 1:  classid 1:1  htb rate "${LINK_MBIT}mbit"
+    tc class add dev "$IFB" parent 1:1 classid 1:10 htb rate "$FREE_RATE" ceil "$FREE_RATE"
+    tc class add dev "$IFB" parent 1:1 classid 1:20 htb rate "$PAID_RATE" ceil "$PAID_RATE"
+    tc class add dev "$IFB" parent 1:1 classid 1:30 htb rate "$SUPER_RATE" ceil "$SUPER_RATE"
+    for h in 10 20 30; do
+        tc qdisc add dev "$IFB" parent 1:${h} handle ${h}: fq_codel 2>/dev/null || true
+    done
+    tc filter add dev "$IFB" parent 1: protocol all handle 1 fw flowid 1:10
+    tc filter add dev "$IFB" parent 1: protocol all handle 2 fw flowid 1:20
+    echo "$want_sig" > "$SIG"
+    echo "[ms-bandwidth] applied on ${WAN} -> ${IFB}  free=${FREE_RATE} paid=${PAID_RATE} super=${SUPER_RATE} (source: $([ -n "$DB_JSON" ] && echo db || echo cache/env))"
+else
+    echo "[ms-bandwidth] WARN: flower ct_mark filter failed on ${WAN}; shaping DISABLED (fail-open)." >&2
     tc qdisc del dev "$WAN" clsact 2>/dev/null || true
-    tc qdisc add dev "$WAN" clsact
-    if tc filter add dev "$WAN" ingress protocol all matchall \
-         action connmark \
-         action mirred egress redirect dev "$IFB" 2>/dev/null; then
-        tc qdisc add dev "$IFB" root handle 1: htb default 30
-        tc class add dev "$IFB" parent 1:  classid 1:1  htb rate "${LINK_MBIT}mbit"
-        tc class add dev "$IFB" parent 1:1 classid 1:10 htb rate "$FREE_RATE" ceil "$FREE_RATE"
-        tc class add dev "$IFB" parent 1:1 classid 1:20 htb rate "$PAID_RATE" ceil "$PAID_RATE"
-        tc class add dev "$IFB" parent 1:1 classid 1:30 htb rate "$SUPER_RATE" ceil "$SUPER_RATE"
-        for h in 10 20 30; do
-            tc qdisc add dev "$IFB" parent 1:${h} handle ${h}: fq_codel 2>/dev/null || true
-        done
-        tc filter add dev "$IFB" parent 1: protocol all handle 1 fw flowid 1:10
-        tc filter add dev "$IFB" parent 1: protocol all handle 2 fw flowid 1:20
-        echo "$want_sig" > "$SIG"
-        echo "[ms-bandwidth] applied on ${WAN} -> ${IFB}  free=${FREE_RATE} paid=${PAID_RATE} super=${SUPER_RATE} (source: $([ -n "$DB_JSON" ] && echo db || echo cache/env))"
-    else
-        echo "[ms-bandwidth] WARN: ingress connmark filter failed on ${WAN}; shaping DISABLED (fail-open)." >&2
-        tc qdisc del dev "$WAN" clsact 2>/dev/null || true
-        SHAPE=0
-    fi
+    SHAPE=0
 fi
 
 [ "$SHAPE" = 0 ] && rm -f "$SIG" && \
