@@ -87,7 +87,7 @@ struct_ok() {
     tc qdisc show dev "$IFB" 2>/dev/null | grep -q "htb 1:" \
         && tc qdisc show dev "$WAN" 2>/dev/null | grep -q clsact \
         && tc filter show dev "$IFB" parent 1: 2>/dev/null | grep -q "handle 2 fw" \
-        && tc filter show dev "$WAN" parent ffff: 2>/dev/null | grep -q "ct_mark 2"
+        && tc filter show dev "$WAN" parent ffff: 2>/dev/null | grep -qE "ct_mark 2|connmark"
 }
 
 if [ "$want_sig" = "$have_sig" ] && struct_ok; then
@@ -95,26 +95,48 @@ if [ "$want_sig" = "$have_sig" ] && struct_ok; then
     exit 0
 fi
 
-# ── 整形：flower ct_mark → skbedit 重打 skb mark → mirred → ifb0（不依赖 act_connmark）──
+# ── 整形：优先 act_ct 挂 conntrack + flower ct_mark 分流；act_ct 缺失退回 act_connmark 全量绕行 ──
+# tc ingress 跑在 conntrack 之前，skb->_nfct 为空；flower 的 ct_mark 只读 _nfct 不查表，
+# 必须先由 act_ct 对每个入包做 conntrack 表查询挂到 skb 上，ct_mark 才能命中。
 SHAPE=1
 modprobe ifb numifbs=1 2>/dev/null || true
-modprobe cls_flower 2>/dev/null || true
-modprobe act_skbedit 2>/dev/null || true
-modprobe act_mirred 2>/dev/null || true
+modprobe cls_flower act_skbedit act_mirred 2>/dev/null || true
+USE_CT=0
+if modprobe act_ct 2>/dev/null; then
+    USE_CT=1
+elif ! modprobe act_connmark 2>/dev/null; then
+    echo "[ms-bandwidth] WARN: act_ct/act_connmark both unavailable on kernel $(uname -r); DOWNLOAD shaping DISABLED (fail-open, all tiers unlimited)." >&2
+    SHAPE=0
+fi
 
 ip link add "$IFB" type ifb 2>/dev/null || true
 ip link set "$IFB" up
 tc qdisc del dev "$IFB" root 2>/dev/null || true
 tc qdisc del dev "$WAN" clsact 2>/dev/null || true
 tc qdisc add dev "$WAN" clsact
-# 两条规则：ct_mark=1(free)→skb mark 1→ifb0；ct_mark=2(paid)→skb mark 2→ifb0。
-# 未打标流量不匹配任何规则 → 不绕道 ifb0，直通（=super/默认档不限速）。
-if tc filter add dev "$WAN" ingress protocol all flower ct_mark 0x1 \
-     action skbedit mark 0x1 \
-     action mirred egress redirect dev "$IFB" 2>/dev/null \
-&& tc filter add dev "$WAN" ingress protocol all flower ct_mark 0x2 \
-     action skbedit mark 0x2 \
-     action mirred egress redirect dev "$IFB" 2>/dev/null; then
+FILT_OK=0
+if [ "$SHAPE" = 1 ]; then
+    if [ "$USE_CT" = 1 ]; then
+        # ct_mark=1(free)/2(paid) → skb mark → ifb0；未打标流量不匹配 flower → 直通（=super/默认档不限速）。
+        tc filter add dev "$WAN" ingress protocol all pref 10 matchall \
+             action ct continue 2>/dev/null \
+        && tc filter add dev "$WAN" ingress protocol all pref 20 flower ct_mark 0x1 \
+             action skbedit mark 0x1 \
+             action mirred egress redirect dev "$IFB" 2>/dev/null \
+        && tc filter add dev "$WAN" ingress protocol all pref 20 flower ct_mark 0x2 \
+             action skbedit mark 0x2 \
+             action mirred egress redirect dev "$IFB" 2>/dev/null \
+        && FILT_OK=1
+    else
+        # act_connmark 自己会做 conntrack 表查询：全量恢复 connmark→skb mark 并绕行 ifb0
+        #（未打标流量也进 ifb0，但落进 default 类，速率=super 档）。
+        tc filter add dev "$WAN" ingress protocol all matchall \
+             action connmark \
+             action mirred egress redirect dev "$IFB" 2>/dev/null \
+        && FILT_OK=1
+    fi
+fi
+if [ "$FILT_OK" = 1 ]; then
     tc qdisc add dev "$IFB" root handle 1: htb default 30
     tc class add dev "$IFB" parent 1:  classid 1:1  htb rate "${LINK_MBIT}mbit"
     tc class add dev "$IFB" parent 1:1 classid 1:10 htb rate "$FREE_RATE" ceil "$FREE_RATE"
@@ -126,9 +148,9 @@ if tc filter add dev "$WAN" ingress protocol all flower ct_mark 0x1 \
     tc filter add dev "$IFB" parent 1: protocol all handle 1 fw flowid 1:10
     tc filter add dev "$IFB" parent 1: protocol all handle 2 fw flowid 1:20
     echo "$want_sig" > "$SIG"
-    echo "[ms-bandwidth] applied on ${WAN} -> ${IFB}  free=${FREE_RATE} paid=${PAID_RATE} super=${SUPER_RATE} (source: $([ -n "$DB_JSON" ] && echo db || echo cache/env))"
+    echo "[ms-bandwidth] applied on ${WAN} -> ${IFB}  free=${FREE_RATE} paid=${PAID_RATE} super=${SUPER_RATE} (source: $([ -n "$DB_JSON" ] && echo db || echo cache/env); mode: $([ "$USE_CT" = 1 ] && echo act_ct+flower || echo connmark))"
 else
-    echo "[ms-bandwidth] WARN: flower ct_mark filter failed on ${WAN}; shaping DISABLED (fail-open)." >&2
+    echo "[ms-bandwidth] WARN: ingress filter install failed on ${WAN}; shaping DISABLED (fail-open)." >&2
     tc qdisc del dev "$WAN" clsact 2>/dev/null || true
     SHAPE=0
 fi
