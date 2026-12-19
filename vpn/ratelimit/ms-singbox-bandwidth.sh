@@ -81,7 +81,7 @@ table inet msbw {
 NFT
 
 # ── 期望状态签名：变了/结构缺了才重建 tc ──
-want_sig="v3:${FREE_RATE},${PAID_RATE},${SUPER_RATE},${LINK_MBIT},${WAN},${IFB}"
+want_sig="v4:${FREE_RATE},${PAID_RATE},${SUPER_RATE},${LINK_MBIT},${WAN},${IFB}"
 have_sig="$(cat "$SIG" 2>/dev/null || true)"
 struct_ok() {
     tc qdisc show dev "$IFB" 2>/dev/null | grep -q "htb 1:" \
@@ -95,13 +95,20 @@ if [ "$want_sig" = "$have_sig" ] && struct_ok; then
     exit 0
 fi
 
-# ── 整形：matchall → act_connmark（自带 conntrack 表查询，恢复 connmark→skb mark）→ mirred → ifb0 ──
-# ⚠️ 不要用 act_ct+flower ct_mark：act_ct 对部分入包跑 nf_conntrack_in/drop 路径，
-#    在部分 5.15 内核上会导致节点断联（2026-12-19 US01/us02/SG01 实踩下线）。
+# ── 整形：优先 act_connmark（自带 conntrack 表查询，恢复 connmark→skb mark）→ mirred → ifb0 ──
+# act_connmark 缺失时降级 act_ct+flower：act_ct 先查 conntrack 表把 _nfct 挂到 skb 上，
+# flower 的 ct_mark 才能命中（tc ingress 跑在 conntrack 之前，_nfct 为空，ct_mark 裸用永远匹配不上）。
+# ⚠️ act_ct 过滤器**只允许 protocol ip/ipv6**——act_ct 对非 IPv4/IPv6 帧（ARP/VLAN/LLDP）
+#    走 UNSPEC→drop 路径：杀 ARP 应答 → 邻居表饿死 → 整机断网（1~17min 延迟发作，
+#    2026-12-19 US01/us02/SG01/DE02/HK01 实踩下线）。protocol all 的 act_ct 永远禁用。
 SHAPE=1
 modprobe ifb numifbs=1 2>/dev/null || true
-if ! modprobe act_connmark 2>/dev/null; then
-    echo "[ms-bandwidth] WARN: act_connmark unavailable on kernel $(uname -r); DOWNLOAD shaping DISABLED (fail-open, all tiers unlimited)." >&2
+modprobe cls_flower act_skbedit act_mirred 2>/dev/null || true
+HAVE_CONNMARK=0; HAVE_CT=0
+modprobe act_connmark 2>/dev/null && HAVE_CONNMARK=1
+modprobe act_ct 2>/dev/null && HAVE_CT=1
+if [ "$HAVE_CONNMARK" = 0 ] && [ "$HAVE_CT" = 0 ]; then
+    echo "[ms-bandwidth] WARN: act_connmark/act_ct both unavailable on kernel $(uname -r); DOWNLOAD shaping DISABLED (fail-open, all tiers unlimited)." >&2
     SHAPE=0
 fi
 
@@ -112,11 +119,34 @@ tc qdisc del dev "$WAN" clsact 2>/dev/null || true
 tc qdisc add dev "$WAN" clsact
 # 未打标流量也绕行 ifb0，但落进 default 类（速率=super 档），等价不限速。
 FILT_OK=0
+MODE=""
 if [ "$SHAPE" = 1 ]; then
-    tc filter add dev "$WAN" ingress protocol all matchall \
-         action connmark \
-         action mirred egress redirect dev "$IFB" 2>/dev/null \
-    && FILT_OK=1
+    if [ "$HAVE_CONNMARK" = 1 ]; then
+        # 未打标流量也绕行 ifb0，但落进 default 类（速率=super 档），等价不限速。
+        tc filter add dev "$WAN" ingress protocol all matchall \
+             action connmark \
+             action mirred egress redirect dev "$IFB" 2>/dev/null \
+        && FILT_OK=1 && MODE="connmark"
+    elif [ "$HAVE_CT" = 1 ]; then
+        # ⚠️ 严格只挂 ip/ipv6（见上方注释）：ARP/VLAN 等非 IP 帧直接绕过 act_ct。
+        tc filter add dev "$WAN" ingress protocol ip pref 10 matchall \
+             action ct continue 2>/dev/null \
+        && tc filter add dev "$WAN" ingress protocol ipv6 pref 10 matchall \
+             action ct continue 2>/dev/null \
+        && tc filter add dev "$WAN" ingress protocol ip pref 20 flower ct_mark 0x1 \
+             action skbedit mark 0x1 \
+             action mirred egress redirect dev "$IFB" 2>/dev/null \
+        && tc filter add dev "$WAN" ingress protocol ip pref 20 flower ct_mark 0x2 \
+             action skbedit mark 0x2 \
+             action mirred egress redirect dev "$IFB" 2>/dev/null \
+        && tc filter add dev "$WAN" ingress protocol ipv6 pref 20 flower ct_mark 0x1 \
+             action skbedit mark 0x1 \
+             action mirred egress redirect dev "$IFB" 2>/dev/null \
+        && tc filter add dev "$WAN" ingress protocol ipv6 pref 20 flower ct_mark 0x2 \
+             action skbedit mark 0x2 \
+             action mirred egress redirect dev "$IFB" 2>/dev/null \
+        && FILT_OK=1 && MODE="ct+flower(ip-only)"
+    fi
 fi
 if [ "$FILT_OK" = 1 ]; then
     tc qdisc add dev "$IFB" root handle 1: htb default 30
@@ -130,7 +160,7 @@ if [ "$FILT_OK" = 1 ]; then
     tc filter add dev "$IFB" parent 1: protocol all handle 1 fw flowid 1:10
     tc filter add dev "$IFB" parent 1: protocol all handle 2 fw flowid 1:20
     echo "$want_sig" > "$SIG"
-    echo "[ms-bandwidth] applied on ${WAN} -> ${IFB}  free=${FREE_RATE} paid=${PAID_RATE} super=${SUPER_RATE} (source: $([ -n "$DB_JSON" ] && echo db || echo cache/env); mode: connmark)"
+    echo "[ms-bandwidth] applied on ${WAN} -> ${IFB}  free=${FREE_RATE} paid=${PAID_RATE} super=${SUPER_RATE} (source: $([ -n "$DB_JSON" ] && echo db || echo cache/env); mode: ${MODE})"
 else
     echo "[ms-bandwidth] WARN: ingress filter install failed on ${WAN}; shaping DISABLED (fail-open)." >&2
     tc qdisc del dev "$WAN" clsact 2>/dev/null || true
